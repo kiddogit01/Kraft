@@ -89,17 +89,31 @@ jobs:
           fi
 
       - name: Construire
-        run: cmake --build build --parallel 2
+        run: |
+          set -o pipefail
+          if ! cmake --build build --parallel 2 2>&1 | tee build.log; then
+            echo "::error title=Construire::$(grep -E 'error:|FAILED|undefined (reference|symbol)' build.log | tail -n 30 | tr '\n' ' | ')"
+            exit 1
+          fi
 
       - name: Tests (ctest)
-        run: ctest --test-dir build --output-on-failure
+        run: |
+          set -o pipefail
+          if ! ctest --test-dir build --output-on-failure 2>&1 | tee ctest.log; then
+            echo "::error title=Tests (ctest)::$(tail -n 40 ctest.log | tr '\n' ' | ')"
+            exit 1
+          fi
 
       - name: Scène de démonstration — capture headless
         run: |
+          set -o pipefail
           export LD_LIBRARY_PATH="$PWD/third_party/vulkan-install/lib"
           export VK_ICD_FILENAMES="$(find third_party/SwiftShader/build -name 'vk_swiftshader_icd*.json' | head -1)"
-          ./build/samples/hello_cube/hello_cube --headless --frames 60 \
-            --width 640 --height 360 --out hello_cube.png
+          if ! ./build/samples/hello_cube/hello_cube --headless --frames 60 \
+              --width 640 --height 360 --out hello_cube.png 2>&1 | tee capture.log; then
+            echo "::error title=Capture hello_cube::$(tail -n 30 capture.log | tr '\n' ' | ')"
+            exit 1
+          fi
 
       - name: Publier la capture
         uses: actions/upload-artifact@v4
