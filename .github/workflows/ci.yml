@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'arena/**']
+  pull_request:
+
+jobs:
+  linux:
+    name: Linux — build + tests (desktop GL/Vulkan + rendu logiciel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CC: clang-18
+      CXX: clang++-18
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build clang-18 libc++-18-dev libc++abi-18-dev \
+            libclang-rt-18-dev \
+            libgl1-mesa-dev libglu1-mesa-dev \
+            libx11-dev libxext-dev libxi-dev libxcomposite-dev \
+            libxcursor-dev libxrandr-dev libxxf86vm-dev \
+            pkg-config
+
+      - name: Cache dépendances téléchargées
+        uses: actions/cache@v4
+        with:
+          path: third_party/src
+          key: deps-${{ hashFiles('scripts/setup_deps.sh') }}
+
+      - name: Cache build Filament
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/filament-build
+            third_party/filament-install
+          key: filament-${{ runner.os }}-${{ env.CXX }}-${{ hashFiles('scripts/setup_deps.sh', 'scripts/build_filament.sh') }}
+
+      - name: Récupérer les dépendances
+        run: ./scripts/setup_deps.sh
+
+      - name: Construire Filament (desktop : OpenGL + Vulkan + X11)
+        run: ./scripts/build_filament.sh --desktop
+
+      - name: Construire Vulkan + SwiftShader (rendu logiciel pour les tests)
+        run: ./scripts/build_vulkan_swiftshader.sh
+
+      - name: Configurer Kraft
+        run: |
+          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release \
+            -DKRAFT_MATC_APIS="-a opengl -a vulkan -a metal"
+
+      - name: Construire
+        run: cmake --build build --parallel 2
+
+      - name: Tests (ctest)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Scène de démonstration — capture headless
+        run: |
+          export LD_LIBRARY_PATH="$PWD/third_party/vulkan-install/lib"
+          export VK_ICD_FILENAMES="$(find third_party/SwiftShader/build -name 'vk_swiftshader_icd*.json' | head -1)"
+          ./build/samples/hello_cube/hello_cube --headless --frames 60 \
+            --width 640 --height 360 --out hello_cube.png
+
+      - name: Publier la capture
+        uses: actions/upload-artifact@v4
+        with:
+          name: hello-cube-capture
+          path: hello_cube.png
+          if-no-files-found: error

@@ -1,0 +1,30 @@
+# Dépendances externes (fetched par scripts/setup_deps.sh, jamais versionnées)
+third_party/*
+!third_party/README.md
+
+# Artefacts de build
+build/
+cmake-build-*/
+third_party/*-build/
+third_party/*-install/
+
+# Outillage local non portable (wrappers compilateur, stubs) — recréé par les scripts
+.tools/
+
+# Captures générées (CI + local)
+/hello_cube.png
+
+# Éditeurs / OS
+.vscode/
+.idea/
+.DS_Store
+*.user
+
+# Secrets — ne JAMAIS versionner de clés, certificats ou keystores (règle du projet)
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+*.pem
+*.key
+secrets/
