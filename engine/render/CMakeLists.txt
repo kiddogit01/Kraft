@@ -57,12 +57,13 @@ target_include_directories(kraft_render PRIVATE "${CMAKE_SOURCE_DIR}/third_party
 # Filament : en-têtes (layout : ${FILAMENT_ROOT}/include/{filament,backend,utils,math}).
 target_include_directories(kraft_render SYSTEM PUBLIC "${FILAMENT_ROOT}/include")
 
-# Liste des libs statiques Filament. glslang/SPIRV ne sont pas installés par
-# Filament (GLSLANG_ENABLE_INSTALL=OFF) : on les prend dans l'arbre de build.
+# Liste des libs statiques Filament. glslang/SPIRV/bluegl ne sont pas installés
+# par Filament : on les prend dans l'arbre de build (bluegl = loader GL du
+# backend desktop, requis uniquement en mode --desktop ; absent en mode sandbox).
 set(KRAFT_FILAMENT_LIBS
     filament backend bluevk filaflat filabridge shaders smol-v utils math
     image zstd matdbg filamat glslang SPIRV OSDependent SPIRV-Tools
-    SPIRV-Tools-opt spirv-cross-core civetweb abseil perfetto
+    SPIRV-Tools-opt spirv-cross-core civetweb abseil perfetto bluegl
 )
 foreach(lib IN LISTS KRAFT_FILAMENT_LIBS)
     find_library(KRAFT_FIL_${lib} NAMES ${lib}
@@ -74,6 +75,7 @@ foreach(lib IN LISTS KRAFT_FILAMENT_LIBS)
               "${FILAMENT_BUILD_DIR}/libs/filamat"
               "${FILAMENT_BUILD_DIR}/shaders" "${FILAMENT_BUILD_DIR}/libs/image"
               "${FILAMENT_BUILD_DIR}/libs/bluevk"
+              "${FILAMENT_BUILD_DIR}/libs/bluegl"
               "${FILAMENT_BUILD_DIR}/third_party/zstd/tnt"
               "${FILAMENT_BUILD_DIR}/third_party/glslang/tnt/glslang"
               "${FILAMENT_BUILD_DIR}/third_party/glslang/tnt/glslang/OSDependent/Unix"
