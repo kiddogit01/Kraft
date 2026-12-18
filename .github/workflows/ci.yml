@@ -35,6 +35,7 @@ jobs:
           key: deps-${{ hashFiles('scripts/setup_deps.sh') }}
 
       - name: Cache build Filament
+        id: cache-filament
         uses: actions/cache@v4
         with:
           path: |
@@ -42,19 +43,50 @@ jobs:
             third_party/filament-install
           key: filament-${{ runner.os }}-${{ env.CXX }}-${{ hashFiles('scripts/setup_deps.sh', 'scripts/build_filament.sh') }}
 
+      - name: Cache build Vulkan + SwiftShader
+        id: cache-swiftshader
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/SwiftShader/build
+            third_party/vulkan-install
+          key: swiftshader-${{ runner.os }}-${{ hashFiles('scripts/setup_deps.sh', 'scripts/build_vulkan_swiftshader.sh') }}
+
       - name: Récupérer les dépendances
         run: ./scripts/setup_deps.sh
 
       - name: "Construire Filament (desktop : OpenGL + Vulkan + X11)"
         run: ./scripts/build_filament.sh --desktop
 
+      - name: Sauver cache Filament (même en cas d'échec ultérieur)
+        if: steps.cache-filament.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            third_party/filament-build
+            third_party/filament-install
+          key: filament-${{ runner.os }}-${{ env.CXX }}-${{ hashFiles('scripts/setup_deps.sh', 'scripts/build_filament.sh') }}
+
       - name: Construire Vulkan + SwiftShader (rendu logiciel pour les tests)
         run: ./scripts/build_vulkan_swiftshader.sh
 
+      - name: Sauver cache SwiftShader (même en cas d'échec ultérieur)
+        if: steps.cache-swiftshader.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            third_party/SwiftShader/build
+            third_party/vulkan-install
+          key: swiftshader-${{ runner.os }}-${{ hashFiles('scripts/setup_deps.sh', 'scripts/build_vulkan_swiftshader.sh') }}
+
       - name: Configurer Kraft
         run: |
-          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release \
-            -DKRAFT_MATC_APIS="-a opengl -a vulkan -a metal"
+          set -o pipefail
+          if ! cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release \
+              -DKRAFT_MATC_APIS="-a opengl -a vulkan" 2>&1 | tee configure.log; then
+            echo "::error title=Configurer Kraft::$(tail -n 40 configure.log | tr '\n' ' | ')"
+            exit 1
+          fi
 
       - name: Construire
         run: cmake --build build --parallel 2
