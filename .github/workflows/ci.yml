@@ -45,7 +45,7 @@ jobs:
       - name: Récupérer les dépendances
         run: ./scripts/setup_deps.sh
 
-      - name: Construire Filament (desktop : OpenGL + Vulkan + X11)
+      - name: "Construire Filament (desktop : OpenGL + Vulkan + X11)"
         run: ./scripts/build_filament.sh --desktop
 
       - name: Construire Vulkan + SwiftShader (rendu logiciel pour les tests)
