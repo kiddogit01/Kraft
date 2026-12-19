@@ -70,7 +70,8 @@ filament::backend::Backend toFilamentBackend(Backend backend) {
 // Sans handler, le handler par défaut de Xlib TERMINE le process avant que
 // Filament n'essaie 4.5 (vérifié par tests/glx_probe.c : 4.5 fonctionne).
 // On installe donc un handler global (XSetErrorHandler est par processus) qui
-// journalise et continue — les erreurs X ne doivent pas tuer une application.
+// absorbe uniquement cette erreur attendue et délègue les autres au handler
+// précédemment installé (souvent le handler Xlib par défaut).
 #if defined(__linux__)
 // Layout ABI stable de XErrorEvent (Xlib) — évite de dépendre des en-têtes X.
 struct XErrorEventABI {
@@ -83,14 +84,30 @@ struct XErrorEventABI {
     unsigned char minor_code;
 };
 
+using XErrorHandlerFn = int (*)(void*, void*);
+using XGetErrorTextFn = int (*)(void*, int, char*, int);
+XErrorHandlerFn previousX11ErrorHandler = nullptr;
+XGetErrorTextFn getX11ErrorText = nullptr;
+
 int kraftX11ErrorHandler(void* display, void* event) {
     const auto* ev = static_cast<const XErrorEventABI*>(event);
-    KRAFT_LOG_WARN("render: erreur X11 absorbée (code=%u major=%u minor=%u serial=%lu)",
+    char errorName[256] = {};
+    if (getX11ErrorText) {
+        getX11ErrorText(display, ev->error_code, errorName,
+                        static_cast<int>(sizeof(errorName)));
+    }
+    KRAFT_LOG_WARN("render: erreur X11 %s (code=%u major=%u minor=%u serial=%lu)",
+                   errorName[0] ? errorName : "inconnue",
                    static_cast<unsigned>(ev->error_code),
                    static_cast<unsigned>(ev->major_code),
                    static_cast<unsigned>(ev->minor_code), ev->serial);
-    (void) display;
-    return 0;  // continue au lieu du comportement par défaut (exit)
+
+    // PlatformGLX essaie plusieurs versions ; GLXBadFBConfig pour 4.6 est
+    // attendue sur les pilotes plafonnés à 4.5. Ne masquer aucune autre erreur.
+    if (std::strcmp(errorName, "GLXBadFBConfig") == 0) {
+        return 0;
+    }
+    return previousX11ErrorHandler ? previousX11ErrorHandler(display, event) : 0;
 }
 
 void installX11ErrorHandler() {
@@ -100,11 +117,11 @@ void installX11ErrorHandler() {
         if (!lib) {
             return;  // pas de libX11 (headless pur) : rien à protéger
         }
-        // Signature réelle : XErrorHandler XSetErrorHandler(XErrorHandler)
-        using SetErrorHandler = void* (*)(void*);
+        using SetErrorHandler = XErrorHandlerFn (*)(XErrorHandlerFn);
         auto setter = reinterpret_cast<SetErrorHandler>(dlsym(lib, "XSetErrorHandler"));
+        getX11ErrorText = reinterpret_cast<XGetErrorTextFn>(dlsym(lib, "XGetErrorText"));
         if (setter) {
-            setter(reinterpret_cast<void*>(&kraftX11ErrorHandler));
+            previousX11ErrorHandler = setter(&kraftX11ErrorHandler);
         }
         // Pas de dlclose : le handler reste installé pour la durée du processus.
     });
