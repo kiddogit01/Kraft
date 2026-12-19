@@ -1,0 +1,116 @@
+# Compilation — desktop (étape 1)
+
+> Étape 1 du plan : socle compilable. Cet document décrit **ce qui a été vérifié** et
+> **ce qui reste à vérifier sur votre machine**. Aucun export Android/iOS à ce stade.
+
+## Résumé des commandes
+
+```bash
+./scripts/setup_deps.sh               # télécharge et vérifie (sha256) les dépendances
+./scripts/build_filament.sh           # Filament (Vulkan seul — fonctionne sans dépendance système)
+./scripts/build_vulkan_swiftshader.sh # optionnel : loader Vulkan + rasteriseur logiciel
+cmake -G Ninja -B build               # configure Kraft
+cmake --build build --parallel 2      # construit moteur + tests + hello_cube
+ctest --test-dir build --output-on-failure   # tests unitaires + test de rendu
+./build/samples/hello_cube/hello_cube --headless --frames 60 --out hello_cube.png
+```
+
+Sur une **machine avec écran et pilotes graphiques** (voir « Mode desktop » plus bas) :
+
+```bash
+./scripts/build_filament.sh --desktop # + OpenGL + X11/Wayland
+cmake -G Ninja -B build
+cmake --build build --parallel
+./build/samples/hello_cube/hello_cube  # ouvre une fenêtre avec la scène cube + sol + lumières
+```
+
+## Prérequis
+
+| Environnement | Requis |
+|---|---|
+| **Sandbox CI (cette session)** | Python 3.11, réseau vers GitHub + PyPI. `cmake`/`ninja` via `pip` et **clang via `pip install ziglang`** (le script `build_filament.sh` s'en charge automatiquement). **Aucun GPU, aucun affichage, apt indisponible.** |
+| **Machine de dev Linux** | `clang 17+` (chemin officiel Filament) — ou rien du tout : `build_filament.sh` installe zig/clang via pip si `CC/CXX` ne sont pas définis ; gcc 12+ accepté (support « expérimental » Filament + `-fpermissive`, non retenu). Mode `--desktop` : `libgl1-mesa-dev libglu1-mesa-dev libx11-dev libxext-dev libxi-dev libxcomposite-dev libxcursor-dev libxrandr-dev libxxf86vm-dev` |
+| **macOS** | Xcode + cmake/ninja (chemin iOS non traité à l'étape 1) |
+
+## Les trois scripts
+
+### 1. `scripts/setup_deps.sh`
+Télécharge depuis GitHub (codeload) des tarballs **épinglés par tag/commit et vérifiés en sha256**
+dans `third_party/` (ignoré par git) : Filament v1.82.0, SDL3 release-3.4.22, GoogleTest v1.18.0,
+Vulkan-Headers/Loader (SDK 1.4.370.0), SwiftShader (commit épinglé), stb.
+
+### 2. `scripts/build_filament.sh`
+Build **séparé** de Filament (gros : ~1 500 cibles ; plusieurs minutes à ~30 min selon la machine).
+
+- **Compilateur** : `CC`/`CXX` si définis (la CI utilise `clang-18`, chemin officiel Filament) ;
+  sinon le script installe **ziglang via pip** et l'utilise comme clang (testé ici : clang 22,
+  identification CMake « Clang ») ; sinon g++ avec `-fpermissive` (support GCC *expérimental* de
+  Filament — deux erreurs de constance/attributs GCC12 ont été rencontrées, chemin non retenu).
+- Mode par défaut (**sandbox**) : `FILAMENT_SUPPORTS_OPENGL=OFF`, sans X11 → **zéro dépendance
+  système**, Vulkan uniquement.
+- Mode `--desktop` : + OpenGL + X11/Wayland (demande les paquets de dev ci-dessus).
+
+Installe dans `third_party/filament-install/` (en-têtes + libs statiques + `matc`).
+
+### 3. `scripts/build_vulkan_swiftshader.sh`
+Construit le **loader Vulkan** (Khronos) et **SwiftShader** (rasteriseur logiciel Apache-2.0,
+chemin officiellement testé par Filament pour le rendu sans GPU — voir `BUILDING.md` de Filament,
+section « Software Rasterization »). Fournit l'ICD utilisé par le test de rendu `RenderOffscreen.*`
+et la capture `hello_cube --headless`.
+
+Notes sandbox : si `pkg-config` est absent, le script crée un **stub local** (`.tools/bin/pkg-config`)
+— inoffensif car toutes les options WSI du loader sont désactivées.
+
+## Ce qui est VÉRIFIÉ dans la sandbox (2026-12-18)
+
+Tout ce qui suit a été **exécuté et observé** dans la sandbox (2 CPU, sans GPU ni affichage) :
+
+- [x] `./scripts/setup_deps.sh` : 7 tarballs téléchargés, sha256 épinglés vérifiés.
+- [x] `./scripts/build_filament.sh` : Filament v1.82.0 construit (**clang 22.1.8 via
+      `pip install ziglang`**, 1 504 cibles, mode Vulkan seul) et installé dans
+      `third_party/filament-install/` (en-têtes, libs statiques, `matc`).
+- [x] `./scripts/build_vulkan_swiftshader.sh` : loader Vulkan + ICD
+      `third_party/SwiftShader/build/Linux/vk_swiftshader_icd.json` ; le test de rendu
+      détecte le périphérique « SwiftShader Device (LLVM 10.0.0) », API Vulkan 1.3.
+- [x] `cmake -G Ninja -B build && cmake --build build --parallel 2` : **0 erreur**
+      (moteur core + render, `matc` compile `kraft_lit.mat`, `hello_cube`, `kraft_tests`).
+- [x] `ctest --test-dir build --output-on-failure` : **10 tests sur 10 verts**, dont
+      `RenderOffscreen.CubeSceneProducesNonUniformFrame` qui rend **réellement** la scène
+      en 320×180 via SwiftShader et vérifie le contraste du PNG (max−min ≥ 40).
+- [x] `hello_cube --headless --frames 60 --width 640 --height 360` : capture PNG
+      `hello_cube.png` — **vérifiée visuellement** : cube orange sur sol gris, ciel sombre,
+      face supérieure éclairée par le soleil (orientation de lecture confirmée).
+- [x] Comportement sans Vulkan : `RenderOffscreen` passe en **SKIP explicite** et
+      `hello_cube --headless` échoue proprement avec un message clair (aucun crash).
+
+Points techniques résolus en cours de route (utiles si vous reproduisez) :
+`matc -p all` (shader models mobile **et** desktop), normales fournies via l'attribut
+`TANGENTS` (quaternion — Filament n'a pas d'attribut NORMAL), `-stdlib=libc++` imposé dès
+que le compilateur est clang, `-fsanitize=undefined` au lien (zig instrumente UBSan par
+défaut), libs `glslang`/`SPIRV` prises dans l'arbre de build Filament (pas installées par
+Filament).
+
+## Ce qui reste à VÉRIFIER sur machine avec affichage
+
+- La fenêtre `hello_cube` (mode non headless) n'a **pas** pu être testée ici : la sandbox n'a ni
+  GPU, ni affichage, ni bibliothèques GL/X11. À valider chez vous : la scène doit afficher un cube
+  orange sur un sol gris avec ombres portées.
+- Le backend OpenGL (`--backend opengl`) : non compilable dans la sandbox (en-têtes GL absents) —
+  compilé et testé par la CI (job `linux`), puis chez vous.
+
+## Tests
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+- `test_core` : journal, horloge, configuration, cycle de vie (toujours exécutés).
+- `RenderOffscreen.CubeSceneProducesNonUniformFrame` : rend **réellement** la scène en headless
+  (SwiftShader si disponible) et vérifie le contraste du PNG. **Sans Vulkan : SKIP explicite**
+  (le test ne ment pas — il ne valide le rendu que si un backend est présent).
+
+## Limitations de l'étape 1
+
+- Pas d'export Android/iOS (étapes 3 et 6).
+- Pas d'IBL/env map (lumière de remplissage à la place) — scène de démo uniquement.
+- Le mode fenêtré n'est pas vérifiable dans la sandbox (voir ci-dessus).

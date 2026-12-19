@@ -1,0 +1,31 @@
+// Matériau de démonstration Kraft (étape 1) — DSL Filament.
+// Compile avec matc :  matc -p mobile -a opengl -a vulkan -a metal -o kraft_lit.filamat kraft_lit.mat
+// (voir engine/render/CMakeLists.txt ; le build le compile automatiquement).
+
+material {
+    name : kraftLit,
+    shadingModel : lit,
+    parameters : [
+        {
+            type : float3,
+            name : baseColor
+        },
+        {
+            type : float,
+            name : roughness
+        },
+        {
+            type : float,
+            name : metallic
+        }
+    ],
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor.rgb = materialParams.baseColor;
+        material.roughness = materialParams.roughness;
+        material.metallic = materialParams.metallic;
+    }
+}
