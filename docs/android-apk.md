@@ -4,7 +4,7 @@ Le module [`android/`](../android) produit un APK **arm64-v8a** installable sur 
 
 ## Construire
 
-Prérequis : JDK 17, Android SDK Platform 35 et Gradle 8.9.
+Prérequis : JDK 21, Android SDK Platform 37, AGP 9.5.1 et Gradle 9.8.2 (alignés sur Filament 1.82).
 
 ```bash
 python3 scripts/make_android_demo_glb.py  # régénère la scène glTF binaire embarquée
