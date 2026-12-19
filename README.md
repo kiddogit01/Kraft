@@ -34,7 +34,7 @@ Machine avec écran : `./scripts/build_filament.sh --desktop` puis lancez `hello
 
 ### APK Android (préversion)
 
-L'application Android arm64 se construit avec JDK 21, Android SDK 37, AGP 9.5.1 et Gradle 9.8.2 :
+L'aperçu Android arm64 (Filament Android 1.75.1; le renderer desktop reste en 1.82.0) se construit avec JDK 17, Android SDK 35, AGP 8.6.1 et Gradle 8.8 :
 
 ```bash
 python3 scripts/make_android_demo_glb.py
