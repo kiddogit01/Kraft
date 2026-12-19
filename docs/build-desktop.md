@@ -82,6 +82,18 @@ Tout ce qui suit a été **exécuté et observé** dans la sandbox (2 CPU, sans 
       face supérieure éclairée par le soleil (orientation de lecture confirmée).
 - [x] Comportement sans Vulkan : `RenderOffscreen` passe en **SKIP explicite** et
       `hello_cube --headless` échoue proprement avec un message clair (aucun crash).
+- [x] **Mode fenêtré + backend OpenGL exécutés réellement en CI Linux** sous
+      **Xvfb** (écran 1280×720×24) : `hello_cube --backend opengl
+      --frames 60` crée une vraie fenêtre X11, un vrai contexte GLX et rend
+      60 frames via **llvmpipe (GL 4.5)** — vérifié par grep du log (« mode
+      fenêtré, backend opengl »), le repli headless silencieux ferait échouer
+      l'étape. La **sonde `tests/glx_probe.c`** (mêmes appels que PlatformGLX)
+      précède le test : GLX 1.4, 20 fbconfigs, contexte 4.5, pbuffer, GL_RENDERER
+      = llvmpipe. Deux correctifs découverts ainsi : `FILAMENT_SUPPORTS_WAYLAND`
+      désactive X11 chez Filament (→ `PlatformGLX` absent), et la tentative
+      GL 4.6 de PlatformGLX lève `GLXBadFBConfig` (tuait le process via le
+      handler Xlib par défaut) → handler d'erreurs X11 installé par
+      `engine/render` avant `Engine::create`.
 
 Points techniques résolus en cours de route (utiles si vous reproduisez) :
 `matc -p all` (shader models mobile **et** desktop), normales fournies via l'attribut
@@ -92,11 +104,12 @@ Filament).
 
 ## Ce qui reste à VÉRIFIER sur machine avec affichage
 
-- La fenêtre `hello_cube` (mode non headless) n'a **pas** pu être testée ici : la sandbox n'a ni
-  GPU, ni affichage, ni bibliothèques GL/X11. À valider chez vous : la scène doit afficher un cube
-  orange sur un sol gris avec ombres portées.
-- Le backend OpenGL (`--backend opengl`) : non compilable dans la sandbox (en-têtes GL absents) —
-  compilé et testé par la CI (job `linux`), puis chez vous.
+- La fenêtre `hello_cube` et le backend OpenGL sont **exécutés en CI sous Xvfb**
+  (voir ci-dessus) — mais jamais sur un **vrai affichage physique** avec un pilote
+  GPU propriétaire. À valider chez vous : la scène doit afficher un cube orange sur
+  un sol gris avec ombres portées, sans `xvfb-run`.
+- Le backend OpenGL de la sandbox locale reste non compilable (en-têtes GL absents) :
+  il est couvert par la CI.
 
 ## Tests
 

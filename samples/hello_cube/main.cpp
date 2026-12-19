@@ -34,7 +34,8 @@ using kraft::render::RendererConfig;
 
 struct Options {
     bool headless = false;
-    std::uint32_t frames = 180;          // frames rendues avant la capture (mode headless)
+    std::uint32_t frames = 180;          // frames avant arrêt (--frames)
+    bool framesExplicit = false;         // --frames passé explicitement
     std::string output = "hello_cube.png";
     std::string material = KRAFT_DEFAULT_MATERIAL_PATH;
 };
@@ -106,12 +107,18 @@ protected:
     void onUpdate(double deltaSeconds) override {
         time_ += deltaSeconds;
         renderer_->renderFrame(time_);
+        ++framesRendered_;
         if (headless_) {
-            if (++framesRendered_ >= options_.frames) {
+            if (framesRendered_ >= options_.frames) {
                 requestStop();
             }
         } else {
             pumpEvents();
+            // Mode fenêtré interactif : s'arrête à la fermeture (SDL_EVENT_QUIT) ;
+            // --frames explicitement passé → arrêt au bout de N frames (testable en CI).
+            if (options_.framesExplicit && framesRendered_ >= options_.frames) {
+                requestStop();
+            }
         }
     }
 
@@ -196,7 +203,10 @@ int main(int argc, char** argv) {
         if (arg == "--headless") {
             options.headless = true;
         } else if (arg == "--frames") {
-            if (const char* v = next()) options.frames = static_cast<std::uint32_t>(std::atoi(v));
+            if (const char* v = next()) {
+                options.frames = static_cast<std::uint32_t>(std::atoi(v));
+                options.framesExplicit = true;
+            }
         } else if (arg == "--out") {
             if (const char* v = next()) options.output = v;
         } else if (arg == "--width") {

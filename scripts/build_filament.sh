@@ -96,11 +96,14 @@ CMAKE_ARGS=(
 
 if [[ "$MODE" == "desktop" ]]; then
     # Backends et WSI complets : nécessite les paquets système de dev (GL/X11).
+    # Attention Filament : FILAMENT_SUPPORTS_WAYLAND=ON DÉSACTIVE X11 (bloc
+    # if/elseif de CMakeLists.txt) → pas de PlatformGLX → backend OpenGL
+    # « not supported in this build ». On cible X11/GLX (SDL fournit la fenêtre).
     CMAKE_ARGS+=(
         -DFILAMENT_SUPPORTS_OPENGL=ON
         -DFILAMENT_SUPPORTS_XCB=ON
         -DFILAMENT_SUPPORTS_XLIB=ON
-        -DFILAMENT_SUPPORTS_WAYLAND=ON
+        -DFILAMENT_SUPPORTS_WAYLAND=OFF
     )
     # Matériaux avec les 3 APIs (voir engine/render/CMakeLists.txt).
     echo "[filament] mode desktop : OpenGL + X11/Wayland activés"

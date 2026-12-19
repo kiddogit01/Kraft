@@ -23,10 +23,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             ninja-build clang-18 libc++-18-dev libc++abi-18-dev \
             libclang-rt-18-dev \
-            libgl1-mesa-dev libglu1-mesa-dev pkg-config \
+            libgl1-mesa-dri libgl1-mesa-dev libglu1-mesa-dev pkg-config \
             libx11-dev libxext-dev libxi-dev libxcomposite-dev \
             libxcursor-dev libxrandr-dev libxxf86vm-dev \
-            libxfixes-dev libxss-dev libxtst-dev
+            libxfixes-dev libxss-dev libxtst-dev \
+            xvfb xauth
 
       - name: Cache dépendances téléchargées
         uses: actions/cache@v4
@@ -112,6 +113,30 @@ jobs:
           if ! ./build/samples/hello_cube/hello_cube --headless --frames 60 \
               --width 640 --height 360 --out hello_cube.png 2>&1 | tee capture.log; then
             echo "::error title=Capture hello_cube::$(tail -n 30 capture.log | tr '\n' ' | ')"
+            exit 1
+          fi
+
+      - name: Scène fenêtrée réelle (Xvfb + backend OpenGL)
+        run: |
+          set -o pipefail
+          export LD_LIBRARY_PATH="$PWD/third_party/vulkan-install/lib"
+          export VK_ICD_FILENAMES="$(find third_party/SwiftShader/build -name 'vk_swiftshader_icd*.json' | head -1)"
+          # Sonde GLX d'abord (mêmes appels que PlatformGLX) : en cas d'échec de
+          # hello_cube, le log de la sonde est dans l'annotation pour diagnostic.
+          clang-18 tests/glx_probe.c -o glx_probe -lGL -lX11
+          # Écran 24 bits explicite : le défaut de xvfb-run (8 bits) provoque
+          # GLXBadFBConfig — Filament exige DOUBLEBUFFER + DEPTH_SIZE 24 + pbuffers.
+          if ! xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX +render" \
+              sh -c './glx_probe && ./build/samples/hello_cube/hello_cube \
+                     --backend opengl --frames 60 --width 800 --height 450' \
+              2>&1 | tee windowed.log; then
+            echo "::error title=Scène fenêtrée::$(tail -n 60 windowed.log | tr '\n' ' | ')"
+            exit 1
+          fi
+          # Garde-fou : l'app bascule en headless si la fenêtre échoue — il faut
+          # que le mode fenêtré ait RÉELLEMENT été engagé (et le backend OpenGL).
+          if ! grep -q "mode fenêtré, backend opengl" windowed.log; then
+            echo "::error title=Scène fenêtrée::repli headless détecté ou backend inattendu — le mode fenêtré OpenGL n'a pas été exercé : $(grep -o 'mode [^,]*, backend [^ ]*' windowed.log | head -1)"
             exit 1
           fi
 

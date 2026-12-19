@@ -32,6 +32,10 @@
 #include <mutex>
 #include <vector>
 
+#if defined(__linux__)
+#include <dlfcn.h>
+#endif
+
 namespace kraft::render {
 namespace {
 
@@ -59,6 +63,72 @@ filament::backend::Backend toFilamentBackend(Backend backend) {
     }
     return filament::backend::Backend::DEFAULT;
 }
+
+// --- Handler d'erreurs X11 (Linux) -------------------------------------------
+// PlatformGLX (Filament) tente GL 4.6 → 4.1 : sous Mesa, la tentative 4.6
+// (non supportée par llvmpipe) lève une erreur X asynchrone GLXBadFBConfig.
+// Sans handler, le handler par défaut de Xlib TERMINE le process avant que
+// Filament n'essaie 4.5 (vérifié par tests/glx_probe.c : 4.5 fonctionne).
+// On installe donc un handler global (XSetErrorHandler est par processus) qui
+// absorbe uniquement cette erreur attendue et délègue les autres au handler
+// précédemment installé (souvent le handler Xlib par défaut).
+#if defined(__linux__)
+// Layout ABI stable de XErrorEvent (Xlib) — évite de dépendre des en-têtes X.
+struct XErrorEventABI {
+    int type;
+    void* display;
+    unsigned long resourceid;
+    unsigned long serial;
+    unsigned char error_code;
+    unsigned char major_code;
+    unsigned char minor_code;
+};
+
+using XErrorHandlerFn = int (*)(void*, void*);
+using XGetErrorTextFn = int (*)(void*, int, char*, int);
+XErrorHandlerFn previousX11ErrorHandler = nullptr;
+XGetErrorTextFn getX11ErrorText = nullptr;
+
+int kraftX11ErrorHandler(void* display, void* event) {
+    const auto* ev = static_cast<const XErrorEventABI*>(event);
+    char errorName[256] = {};
+    if (getX11ErrorText) {
+        getX11ErrorText(display, ev->error_code, errorName,
+                        static_cast<int>(sizeof(errorName)));
+    }
+    KRAFT_LOG_WARN("render: erreur X11 %s (code=%u major=%u minor=%u serial=%lu)",
+                   errorName[0] ? errorName : "inconnue",
+                   static_cast<unsigned>(ev->error_code),
+                   static_cast<unsigned>(ev->major_code),
+                   static_cast<unsigned>(ev->minor_code), ev->serial);
+
+    // PlatformGLX essaie plusieurs versions ; GLXBadFBConfig pour 4.6 est
+    // attendue sur les pilotes plafonnés à 4.5. Ne masquer aucune autre erreur.
+    if (std::strcmp(errorName, "GLXBadFBConfig") == 0) {
+        return 0;
+    }
+    return previousX11ErrorHandler ? previousX11ErrorHandler(display, event) : 0;
+}
+
+void installX11ErrorHandler() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        void* lib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
+        if (!lib) {
+            return;  // pas de libX11 (headless pur) : rien à protéger
+        }
+        using SetErrorHandler = XErrorHandlerFn (*)(XErrorHandlerFn);
+        auto setter = reinterpret_cast<SetErrorHandler>(dlsym(lib, "XSetErrorHandler"));
+        getX11ErrorText = reinterpret_cast<XGetErrorTextFn>(dlsym(lib, "XGetErrorText"));
+        if (setter) {
+            previousX11ErrorHandler = setter(&kraftX11ErrorHandler);
+        }
+        // Pas de dlclose : le handler reste installé pour la durée du processus.
+    });
+}
+#else
+void installX11ErrorHandler() {}
+#endif
 
 // --- Géométrie de démonstration (étape 1) -----------------------------------
 // Cube 24 sommets + sol. Données procédurales, aucun asset externe.
@@ -137,6 +207,7 @@ class FilamentRenderer final : public IRenderer {
 public:
     bool init(const RendererConfig& config) override {
         config_ = config;
+        installX11ErrorHandler();
         if (!config_.headless && config_.nativeWindow == nullptr) {
             KRAFT_LOG_ERROR("render: nativeWindow requis hors mode headless");
             return false;
