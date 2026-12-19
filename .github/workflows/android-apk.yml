@@ -36,6 +36,19 @@ jobs:
           cmdline-tools-version: '12266719'
           packages: 'platforms;android-35 build-tools;35.0.0'
 
+      - name: Probe Android dependency repositories
+        shell: bash
+        run: |
+          for url in \
+            "https://repo.maven.apache.org/maven2/com/google/auto/value/auto-value-annotations/1.6.2/auto-value-annotations-1.6.2.pom" \
+            "https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/8.6.1/gradle-8.6.1.pom"; do
+            if result="$(curl -fsSL --max-time 15 -o /dev/null -w 'HTTP %{http_code}' "$url" 2>&1)"; then
+              echo "::notice title=Repository probe::$url -> $result"
+            else
+              echo "::warning title=Repository probe::$url -> $result"
+            fi
+          done
+
       - name: Set up Gradle 8.8 (Filament Android 1.75.1)
         uses: gradle/actions/setup-gradle@v4
         with:
