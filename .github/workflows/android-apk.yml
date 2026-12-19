@@ -1,0 +1,85 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main, 'arena/**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing GitHub Release tag to attach the built APK to (optional)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Build installable Android APK (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android API 35
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build debug APK
+        run: gradle --no-daemon --stacktrace -p android :app:assembleDebug
+
+      - name: Verify APK package and ABI
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.kraft.mobile'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "native-code: 'arm64-v8a'"
+          sha256sum "$APK"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kraft-Android-arm64-v0.1.1-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  attach-to-release:
+    name: Attach APK to GitHub Release
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != ''
+    needs: build-apk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Kraft-Android-arm64-v0.1.1-debug
+          path: dist
+
+      - name: Attach APK to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mv dist/app-debug.apk dist/Kraft-v0.1.1-arm64-debug.apk
+          gh release upload "${{ github.event.inputs.release_tag }}" \
+            dist/Kraft-v0.1.1-arm64-debug.apk \
+            --repo "$GITHUB_REPOSITORY" --clobber
