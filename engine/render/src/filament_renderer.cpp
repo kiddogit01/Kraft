@@ -100,7 +100,8 @@ void installX11ErrorHandler() {
         if (!lib) {
             return;  // pas de libX11 (headless pur) : rien à protéger
         }
-        using SetErrorHandler = void* (*)(void*, void*);
+        // Signature réelle : XErrorHandler XSetErrorHandler(XErrorHandler)
+        using SetErrorHandler = void* (*)(void*);
         auto setter = reinterpret_cast<SetErrorHandler>(dlsym(lib, "XSetErrorHandler"));
         if (setter) {
             setter(reinterpret_cast<void*>(&kraftX11ErrorHandler));
