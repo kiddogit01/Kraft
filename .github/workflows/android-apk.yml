@@ -34,7 +34,16 @@ jobs:
         with:
           # Révision connue par setup-android v3; Filament 1.82 utilise compileSdk 37.
           cmdline-tools-version: '12266719'
-          packages: 'platforms;android-37 build-tools;36.0.0'
+          packages: 'platform-tools'
+
+      - name: Install Android API 37 and build tools
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! sdkmanager --install "platforms;android-37" "build-tools;36.0.0" 2>&1 | tee sdkmanager.log; then
+            echo "::error title=Install Android API::$(tail -n 45 sdkmanager.log | paste -sd ' ' -)"
+            exit 1
+          fi
 
       - name: Set up Gradle 9.8.2 (Filament 1.82 toolchain)
         uses: gradle/actions/setup-gradle@v4
