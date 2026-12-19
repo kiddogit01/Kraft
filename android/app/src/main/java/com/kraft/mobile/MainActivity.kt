@@ -75,7 +75,10 @@ class MainActivity : Activity() {
         viewer.loadModelGlb(modelBuffer!!)
         viewer.transformToUnitCube()
 
-        surface.setOnTouchListener { _, event -> viewer.onTouchEvent(event) }
+        surface.setOnTouchListener { _, event ->
+            viewer.onTouchEvent(event)
+            true
+        }
 
         val badge = TextView(this).apply {
             text = "KRAFT   /   APERÇU ANDROID"
