@@ -42,7 +42,17 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build debug APK
-        run: gradle --no-daemon --stacktrace -p android :app:assembleDebug
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! gradle --no-daemon --stacktrace -p android :app:assembleDebug 2>&1 | tee android-build.log; then
+            details="$(grep -E '^(FAILURE:|e: |What went wrong:|Execution failed for task|Could not resolve|Could not find|.* error:)' android-build.log | tail -n 30 | paste -sd ' ' -)"
+            if [[ -z "$details" ]]; then
+              details="$(tail -n 35 android-build.log | paste -sd ' ' -)"
+            fi
+            echo "::error title=Build APK Android::$details"
+            exit 1
+          fi
 
       - name: Verify APK package and ABI
         run: |
