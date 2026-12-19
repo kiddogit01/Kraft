@@ -5,6 +5,11 @@ third_party/*
 # Artefacts de build
 build/
 cmake-build-*/
+.gradle/
+**/.gradle/
+**/.kotlin/
+local.properties
+android/app/build/
 third_party/*-build/
 third_party/*-install/
 

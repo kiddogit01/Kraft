@@ -11,7 +11,8 @@ Moteur 3D multiplateforme visant Android et iOS (cœur C++, rendu Filament, édi
   - `engine/render` : wrapper Filament (scène cube + sol + deux soleils, rendu offscreen headless, capture PNG) ;
   - scripts de build reproductibles (`setup_deps`, `build_filament`, `build_vulkan_swiftshader`) ;
   - GoogleTest + CI GitHub Actions (Linux, GL/Vulkan, capture publiée en artefact).
-- Étapes 2 à 6 : non commencées. Aucun export APK/AAB/IPA n'existe à ce stade.
+- **Aperçu Android** : première app installable dans [`android/`](android), scène Filament cube + sol, build CI en APK arm64. C'est un prototype Kotlin avec Filament Android : le pont vers `engine/render` C++ via JNI reste à faire.
+- Étapes 2 à 6 : le moteur natif mobile, l'éditeur Compose, les scènes/ressources et iOS ne sont pas livrés. Aucun AAB de production ni IPA n'existe.
 
 ### Résultats de vérification (sandbox sans GPU, 2026-12-18)
 
@@ -29,11 +30,23 @@ cmake -G Ninja -B build && cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 ```
 
-Machine avec écran : `./scripts/build_filament.sh --desktop` puis lancez `hello_cube` **sans** `--headless` pour la fenêtre. Détails et prérequis : [`docs/build-desktop.md`](docs/build-desktop.md).
+Machine avec écran : `./scripts/build_filament.sh --desktop` puis lancez `hello_cube` **sans** `--headless` pour la fenêtre. Détails : [`docs/build-desktop.md`](docs/build-desktop.md).
+
+### APK Android (préversion)
+
+L'aperçu Android arm64 (Filament Android 1.75.1; le renderer desktop reste en 1.82.0) se construit avec JDK 17, Android SDK 35, AGP 8.6.1 et Gradle 8.8 :
+
+```bash
+python3 scripts/make_android_demo_glb.py
+cd android && gradle --no-daemon :app:assembleDebug
+```
+
+L'APK de débogage est signé pour l'installation manuelle (pas pour Google Play). Portée et limites : [`docs/android-apk.md`](docs/android-apk.md). La CI publie le fichier comme artefact téléchargeable.
 
 ## Limitations connues
 
-- Aucun build Android/iOS n'est encore produit (étapes 3 et 6) ; le build desktop et la CI sont mis en place à l'étape 1.
-- Le mode fenêtré (`hello_cube` avec affichage) et le backend OpenGL ne sont pas vérifiables dans la sandbox (ni GPU, ni affichage, ni en-têtes GL) : ils passent par la CI et la machine de dev.
+- L'APK Android de préversion utilise l'API Kotlin de Filament ; `engine/render` C++ n'est pas encore raccordé par JNI. L'exécution physique et les performances sur le OnePlus 12R restent à valider.
+- Aucun build iOS/IPA ni AAB de production n'est fourni.
+- Le mode fenêtré OpenGL passe en CI sous Xvfb/llvmpipe ; cela ne remplace pas un essai sur un écran et un GPU physiques.
 - Le dépôt ne contient aucun secret, certificat ou clé de signature (et n'en contiendra jamais).
 - Payback 3 n'est qu'une référence de qualité visuelle : aucun code, asset, carte ou identité de ce jeu n'est copié.
