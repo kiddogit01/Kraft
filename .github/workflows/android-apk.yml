@@ -40,7 +40,7 @@ jobs:
         shell: bash
         run: |
           for url in \
-            "https://repo.maven.apache.org/maven2/com/google/auto/value/auto-value-annotations/1.6.2/auto-value-annotations-1.6.2.pom" \
+            "https://maven-central.storage-download.googleapis.com/maven2/com/google/auto/value/auto-value-annotations/1.6.2/auto-value-annotations-1.6.2.pom" \
             "https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/8.6.1/gradle-8.6.1.pom"; do
             if result="$(curl -fsSL --max-time 15 -o /dev/null -w 'HTTP %{http_code}' "$url" 2>&1)"; then
               echo "::notice title=Repository probe::$url -> $result"
