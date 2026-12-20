@@ -84,8 +84,8 @@ class ProjectStoreTest {
     @Test
     fun saveRejectsDuplicateIdsAndOversizedScripts() {
         val duplicate = KraftProject.starter("Duplicata")
-        duplicate.objects[0].id = "same-id"
-        duplicate.objects[1].id = "same-id"
+        duplicate.objects[0] = duplicate.objects[0].copy(id = "same-id")
+        duplicate.objects[1] = duplicate.objects[1].copy(id = "same-id")
         assertThrows(IllegalArgumentException::class.java) {
             ProjectStore.save(context, duplicate)
         }

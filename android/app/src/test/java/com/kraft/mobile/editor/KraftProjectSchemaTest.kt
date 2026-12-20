@@ -160,8 +160,8 @@ class KraftProjectSchemaTest {
     @Test
     fun saveValidationEnforcesDocumentedLimits() {
         val project = KraftProject.starter("Limites")
-        project.objects[0].id = "same"
-        project.objects[1].id = "same"
+        project.objects[0] = project.objects[0].copy(id = "same")
+        project.objects[1] = project.objects[1].copy(id = "same")
         val store = org.robolectric.RuntimeEnvironment.getApplication()
         assertThrows(IllegalArgumentException::class.java) {
             ProjectStore.save(store, project)
