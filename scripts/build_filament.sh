@@ -101,12 +101,19 @@ if [[ "$MODE" == "desktop" ]]; then
     # « not supported in this build ». On cible X11/GLX (SDL fournit la fenêtre).
     CMAKE_ARGS+=(
         -DFILAMENT_SUPPORTS_OPENGL=ON
-        -DFILAMENT_SUPPORTS_XCB=ON
+        # XCB=OFF volontaire (Filament 1.75.1) : VulkanPlatform.cpp exige
+        # VK_KHR_xcb_surface dans l'instance quand XCB *et* XLIB sont compilés
+        # (assert `mForceXCBSwapchain`), or le loader Vulkan de la CI est bâti
+        # sans WSI (build_vulkan_swiftshader.sh) → panic au premier test
+        # offscreen. XLIB=ON suffit : FILAMENT_SUPPORTS_X11 = XCB OR XLIB →
+        # PlatformGLX et la fenêtre Xvfb restent disponibles ; aucune surface
+        # Vulkan fenêtrée n'est créée (la fenêtre utilise le backend OpenGL).
+        -DFILAMENT_SUPPORTS_XCB=OFF
         -DFILAMENT_SUPPORTS_XLIB=ON
         -DFILAMENT_SUPPORTS_WAYLAND=OFF
     )
     # Matériaux avec les 3 APIs (voir engine/render/CMakeLists.txt).
-    echo "[filament] mode desktop : OpenGL + X11/Wayland activés"
+    echo "[filament] mode desktop : OpenGL + X11 (XLIB) activés, XCB off (compat 1.75.1)"
 else
     # Sandbox/CI sans dépendances système : Vulkan seul.
     CMAKE_ARGS+=(

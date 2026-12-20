@@ -66,8 +66,12 @@ jobs:
             echo "::error title=Tests JVM Kraft Studio::$details"
             exit 1
           fi
-          # Surface Robolectric/JUnit results in the job summary.
+          # Surface Robolectric/JUnit results in the job summary + annotation.
           find android/app/build/test-results -name '*.xml' -exec grep -H -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' {} \; || true
+          total=$(find android/app/build/test-results -name '*.xml' 2>/dev/null | xargs -r grep -ho 'tests="[0-9]*"' | grep -o '[0-9]*' | awk '{s+=$1} END{print s+0}')
+          fails=$(find android/app/build/test-results -name '*.xml' 2>/dev/null | xargs -r grep -ho 'failures="[0-9]*"' | grep -o '[0-9]*' | awk '{s+=$1} END{print s+0}')
+          errs=$(find android/app/build/test-results -name '*.xml' 2>/dev/null | xargs -r grep -ho 'errors="[0-9]*"' | grep -o '[0-9]*' | awk '{s+=$1} END{print s+0}')
+          echo "::notice title=Tests JVM Kraft Studio::${total} tests, ${fails} échecs, ${errs} erreurs"
 
       - name: Build debug APK
         shell: bash
