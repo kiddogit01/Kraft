@@ -90,14 +90,14 @@ class MainActivity : ComponentActivity() {
                         viewportController = viewportController,
                         initialProject = project,
                         orientationMode = orientationMode,
-                        onOrientationModeChange = ::setOrientationMode,
+                        onOrientationModeChange = ::applyOrientationMode,
                     )
                 }
             }
         }
     }
 
-    private fun setOrientationMode(mode: StudioOrientationMode) {
+    private fun applyOrientationMode(mode: StudioOrientationMode) {
         orientationMode = mode
         StudioOrientationMode.save(this, mode)
         requestedOrientation = mode.requestedOrientation
