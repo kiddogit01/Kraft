@@ -78,6 +78,27 @@ jobs:
                 details="$(tail -n 40 android-test.log | paste -sd ' ' -)"
               fi
               echo "::error title=Tests JVM Kraft Studio::$details"
+              # Noms des tests échoués, lus dans les rapports JUnit XML
+              # (les logs bruts du runner sont inaccessibles depuis l'extérieur).
+              python3 - <<'PY' || true
+          import glob
+          import xml.etree.ElementTree as ET
+          found = False
+          for path in glob.glob("android/app/build/test-results/testDebugUnitTest/*.xml"):
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  continue
+              for case in root.iter("testcase"):
+                  for tag in ("failure", "error"):
+                      for node in case.findall(tag):
+                          found = True
+                          msg = (node.get("message") or (node.text or "")).replace("\n", " ")[:500]
+                          name = "{}#{}".format(case.get("classname"), case.get("name"))
+                          print("::error title=Test échoué::{} — {}".format(name, msg))
+          if not found:
+              print("::warning title=Tests JVM::échec sans XML de test identifiable")
+          PY
               exit 1
             fi
             # Échec souvent réseau (téléchargement android-all par Robolectric,
