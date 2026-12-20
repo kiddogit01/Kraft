@@ -99,13 +99,13 @@ corrigées simultanément ; le chip + logcat fournissent la preuve sur appareil.
 |---|---|
 | `StudioRouterTest` (6) | accueil forcé à l'entrée, ouverture/fermeture éditeur, garde-fous |
 | `HomeScreenFlowTest` (3, Robolectric + Compose) | l'app démarre sur l'accueil **sans** projet auto, création → éditeur, « ‹ Accueil » → retour, projet persisté, ouverture d'un projet existant depuis la liste |
-| `ProjectAutosaverTest` (7) | debounce, coalescence, **borne max-delay en édition continue**, flush synchrone + annulation du différé, échec → état `FAILED`, dernier état gagne sur les écritures en file |
+| `ProjectAutosaverTest` (6) | debounce, coalescence, **borne max-delay en édition continue**, flush synchrone + annulation du différé, échec → état `FAILED`, dernier état gagne sur les écritures en file |
 | `ProjectStoreRecoveryTest` (5) | `.backup` si principal corrompu, `.tmp` si principal absent, priorité au valide, tout corrompu → `null` sans exception, refus d'identifiant malformé |
 | `ProjectStoreTest` (7) | inchangés : atomique, listes, validation, migration v1→v2 |
 | `KraftProjectSchemaTest` (5), `GlbSceneBuilderTest` (4) | inchangés |
 | Desktop CI | ctest 5/5 (inchangé) |
 
-Total attendu à la CI : **37 tests JVM** (18 précédents + 19 nouveaux).
+Total à la CI : **38 tests JVM, 0 échec** (17 précédents + 21 nouveaux — run Android APK `50670192125`, notice « 38 tests, 0 échecs, 0 erreurs »).
 
 ### 6.2 À valider SUR APPAREIL (non fait — pas de téléphone dans cet environnement)
 
