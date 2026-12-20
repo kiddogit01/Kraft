@@ -54,17 +54,35 @@ jobs:
       - name: Set up Gradle caching (wrapper provides Gradle 8.8)
         uses: gradle/actions/setup-gradle@v4
 
+      # Robolectric télécharge ses jars android-all via HTTP au lancement des
+      # tests (~/.m2/repository) : hors cache Gradle. Le cache évite ce
+      # téléchargement à chaque run ; le retry du step couvre le1er run froid.
+      - name: Cache Robolectric android-all (local Maven repo)
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: robolectric-m2-${{ runner.os }}-${{ hashFiles('android/app/build.gradle') }}
+
       - name: Run JVM unit tests (documents, store, GLB, migration v1 -> v2)
         shell: bash
         run: |
           set -o pipefail
-          if ! ./gradlew --no-daemon --stacktrace -p android :app:testDebugUnitTest 2>&1 | tee android-test.log; then
-            details="$(grep -E '(FAILURE:|What went wrong:|Caused by:|Execution failed for task|requires|compileSdk|minAgp|SDK version|tests? failed|error:|e: )' android-test.log | tail -n 50 | paste -sd ' ' -)"
-            if [[ -z "$details" ]]; then
-              details="$(tail -n 40 android-test.log | paste -sd ' ' -)"
+          run_tests() {
+            ./gradlew --no-daemon --stacktrace -p android :app:testDebugUnitTest 2>&1 | tee android-test.log
+          }
+          if ! run_tests; then
+            # Échec souvent réseau (téléchargement android-all par Robolectric) :
+            # une seconde tentative ; un échec réel des tests se reproduit.
+            echo "::warning title=Tests JVM — tentative 1 échouée, nouvelle tentative (téléchargement Robolectric ?)"
+            sleep 15
+            if ! run_tests; then
+              details="$(grep -E '(FAILURE:|What went wrong:|Caused by:|Execution failed for task|requires|compileSdk|minAgp|SDK version|tests? failed|error:|e: )' android-test.log | tail -n 50 | paste -sd ' ' -)"
+              if [[ -z "$details" ]]; then
+                details="$(tail -n 40 android-test.log | paste -sd ' ' -)"
+              fi
+              echo "::error title=Tests JVM Kraft Studio::$details"
+              exit 1
             fi
-            echo "::error title=Tests JVM Kraft Studio::$details"
-            exit 1
           fi
           # Surface Robolectric/JUnit results in the job summary + annotation.
           find android/app/build/test-results -name '*.xml' -exec grep -H -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' {} \; || true
