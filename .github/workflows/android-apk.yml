@@ -70,12 +70,9 @@ jobs:
           run_tests() {
             ./gradlew --no-daemon --stacktrace -p android :app:testDebugUnitTest 2>&1 | tee android-test.log
           }
-          if ! run_tests; then
-            # Échec souvent réseau (téléchargement android-all par Robolectric) :
-            # une seconde tentative ; un échec réel des tests se reproduit.
-            echo "::warning title=Tests JVM — tentative 1 échouée, nouvelle tentative (téléchargement Robolectric ?)"
-            sleep 15
-            if ! run_tests; then
+          attempt=1
+          until run_tests; do
+            if [[ $attempt -ge 3 ]]; then
               details="$(grep -E '(FAILURE:|What went wrong:|Caused by:|Execution failed for task|requires|compileSdk|minAgp|SDK version|tests? failed|error:|e: )' android-test.log | tail -n 50 | paste -sd ' ' -)"
               if [[ -z "$details" ]]; then
                 details="$(tail -n 40 android-test.log | paste -sd ' ' -)"
@@ -83,7 +80,13 @@ jobs:
               echo "::error title=Tests JVM Kraft Studio::$details"
               exit 1
             fi
-          fi
+            # Échec souvent réseau (téléchargement android-all par Robolectric,
+            # run push + PR concurrents) : nouvelle tentative ; un échec réel
+            # des tests se reproduit à chaque tentative.
+            echo "::warning title=Tests JVM — tentative $attempt échouée, nouvelle tentative (téléchargement Robolectric ?)"
+            sleep $((attempt * 30))
+            attempt=$((attempt + 1))
+          done
           # Surface Robolectric/JUnit results in the job summary + annotation.
           find android/app/build/test-results -name '*.xml' -exec grep -H -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' {} \; || true
           total=$(find android/app/build/test-results -name '*.xml' 2>/dev/null | xargs -r grep -ho 'tests="[0-9]*"' | grep -o '[0-9]*' | awk '{s+=$1} END{print s+0}')
