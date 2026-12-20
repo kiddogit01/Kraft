@@ -34,11 +34,28 @@ $TP/Vulkan-Loader"
 https://codeload.github.com/google/SwiftShader/tar.gz/8c473a111d30c193683b93600b6f571940800d08
 e3edf388d6cfea0b9aa04a591e222d2aed4b37facaf35ed74d830bee33d7566f
 $TP/SwiftShader"
+  "nlohmann-json
+https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.11.3
+0d8ef5af7f9794e3263480193c491549b2ba6cc74bb018906202ada498a79406
+$TP/json"
   "stb
 https://codeload.github.com/nothings/stb/tar.gz/21866938dc8288aec83f31bb02e655a0d3847cd7
 53acae7521c3456309e5ca44a738819040e2c458b1a8e808d2950abbea5e146c
 $TP/stb"
 )
+
+if [[ "${1:-}" == "--scene-only" ]]; then
+  scene_deps=()
+  for entry in "${DEPS[@]}"; do
+    if [[ "${entry%%$'\n'*}" == "nlohmann-json" ]]; then
+      scene_deps+=("$entry")
+    fi
+  done
+  DEPS=("${scene_deps[@]}")
+elif [[ $# -gt 0 ]]; then
+  echo "Usage: $0 [--scene-only]" >&2
+  exit 2
+fi
 
 fetch_one() {
   local name="$1" url="$2" sha="$3" dest="$4"

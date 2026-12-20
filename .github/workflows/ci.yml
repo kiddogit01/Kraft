@@ -6,6 +6,29 @@ on:
   pull_request:
 
 jobs:
+  scene-model:
+    name: Linux — modèle natif de scène sans Filament
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Récupérer uniquement la dépendance JSON épinglée
+        run: ./scripts/setup_deps.sh --scene-only
+
+      - name: Configurer le modèle natif sans renderer
+        run: >-
+          cmake -S . -B build-scene
+          -DKRAFT_BUILD_RENDERER=OFF
+          -DKRAFT_BUILD_SAMPLES=OFF
+          -DKRAFT_BUILD_TESTS=ON
+
+      - name: Construire et tester le modèle de scène
+        run: |
+          cmake --build build-scene --parallel 2
+          ctest --test-dir build-scene --output-on-failure
+
   linux:
     name: Linux — build + tests (desktop GL/Vulkan + rendu logiciel)
     runs-on: ubuntu-24.04

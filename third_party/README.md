@@ -11,6 +11,7 @@ vérifiés en sha256). **Rien n'est versionné ici** sauf ce fichier — voir `.
 | KhronosGroup/Vulkan-Headers | vulkan-sdk-1.4.370.0 | Apache-2.0/MIT | en-têtes Vulkan (build) |
 | KhronosGroup/Vulkan-Loader | vulkan-sdk-1.4.370.0 | Apache-2.0/MIT | loader Vulkan (tests logiciels) |
 | google/SwiftShader | commit `8c473a11…` | Apache-2.0 | rasteriseur logiciel (Vulkan ICD) pour vérification visuelle sans GPU |
+| nlohmann/json | v3.11.3 | MIT | lecture/écriture du format de projet JSON versionné |
 | nothings/stb | commit `21866938…` | MIT / domaine public | écriture PNG des captures |
 
 Re-vérifier licence et état de maintenance de chaque dépendance au moment d'une mise à jour.
