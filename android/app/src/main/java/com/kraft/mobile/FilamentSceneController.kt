@@ -12,6 +12,7 @@ import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.FilamentAsset
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
+import com.google.android.filament.utils.Manipulator
 import com.google.android.filament.utils.ModelViewer
 import com.kraft.mobile.editor.GlbSceneBuilder
 import com.kraft.mobile.editor.KraftProject
@@ -209,7 +210,14 @@ class FilamentSceneController {
     private fun ensureViewer(context: Context, target: SurfaceView) {
         if (viewer != null || target.width <= 0 || target.height <= 0 || !target.isAttachedToWindow) return
         try {
-            val created = ModelViewer(target)
+            // Camera homes on the world origin: primitive transforms are true world
+            // coordinates (no scene normalization), matching what the inspector shows.
+            val manipulator = Manipulator.Builder()
+                .targetPosition(0f, 0f, 0f)
+                .orbitHomePosition(0f, 0f, 6f)
+                .viewport(target.width, target.height)
+                .build(Manipulator.Mode.ORBIT)
+            val created = ModelViewer(target, manipulator = manipulator)
             created.scene.skybox = Skybox.Builder()
                 .color(0.035f, 0.045f, 0.07f, 1.0f)
                 .build(created.engine)
@@ -249,7 +257,8 @@ class FilamentSceneController {
                         rewind()
                     }
                 currentViewer.loadModelGlb(currentBuffer!!)
-                currentViewer.transformToUnitCube()
+                // No transformToUnitCube(): project coordinates stay WYSIWYG so the
+                // values edited in the inspector are the rendered world coordinates.
             }
             currentProject.objects.filter { it.modelAsset != null }.forEach { obj ->
                 loadImportedModel(currentViewer, currentProject, obj)
@@ -320,32 +329,24 @@ class FilamentSceneController {
                 animator.updateBoneMatrices()
             }
         }
-        val runtimeTransforms = if (nativeRuntimeHandle != 0L) {
+        val runtimeUpdates = if (nativeRuntimeHandle != 0L) {
             runCatching { NativeSceneRuntime.step(nativeRuntimeHandle, deltaSeconds) }
                 .onFailure { error ->
                     renderError = "Échec du runtime C++ : ${error.message ?: error.javaClass.simpleName}"
                     stopNativeRuntime()
                 }
                 .getOrNull()
+                ?.let(::parseRuntimeTransforms)
                 ?.also { consumeScriptDiagnostics() }
         } else null
 
-        currentProject.objects.forEachIndexed { index, obj ->
+        currentProject.objects.forEach { obj ->
             var spinOffset = spinOffsets[obj.id] ?: 0f
             if (obj.spinDegreesPerSecond != 0f) {
                 spinOffset = (spinOffset + obj.spinDegreesPerSecond * deltaSeconds) % 360f
                 spinOffsets[obj.id] = spinOffset
             }
-            val runtimeTransform = runtimeTransforms?.takeIf {
-                it.size >= (index + 1) * 9
-            }?.let {
-                val offset = index * 9
-                RuntimeTransform(
-                    position = Vec3(it[offset], it[offset + 1], it[offset + 2]),
-                    rotation = Vec3(it[offset + 3], it[offset + 4], it[offset + 5]),
-                    scale = Vec3(it[offset + 6], it[offset + 7], it[offset + 8]),
-                )
-            }
+            val runtimeTransform = runtimeUpdates?.get(obj.id)
             if (obj.spinDegreesPerSecond != 0f || runtimeTransform != null) {
                 applyTransform(
                     obj,
@@ -356,6 +357,28 @@ class FilamentSceneController {
                 )
             }
         }
+    }
+
+    /**
+     * Unpacks the native `Object[]{ String[] ids, float[] packed }` payload into a map
+     * keyed by scene object ID. Returns null when the payload shape is inconsistent —
+     * a mismatched payload must never be applied by array position.
+     */
+    private fun parseRuntimeTransforms(payload: Array<out Any?>): Map<String, RuntimeTransform>? {
+        val ids = payload.getOrNull(0) as? Array<*> ?: return null
+        val values = payload.getOrNull(1) as? FloatArray ?: return null
+        if (values.size != ids.size * 9) return null
+        val updates = HashMap<String, RuntimeTransform>(ids.size)
+        for (index in ids.indices) {
+            val id = ids[index] as? String ?: return null
+            val offset = index * 9
+            updates[id] = RuntimeTransform(
+                position = Vec3(values[offset], values[offset + 1], values[offset + 2]),
+                rotation = Vec3(values[offset + 3], values[offset + 4], values[offset + 5]),
+                scale = Vec3(values[offset + 6], values[offset + 7], values[offset + 8]),
+            )
+        }
+        return updates
     }
 
     private fun applyTransform(

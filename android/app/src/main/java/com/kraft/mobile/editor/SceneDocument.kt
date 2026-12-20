@@ -9,7 +9,9 @@ import java.io.FileOutputStream
 import java.util.UUID
 
 private const val PROJECT_FORMAT = "kraft-project"
-private const val PROJECT_VERSION = 1
+// Written version. v1 documents keep loading (migration in memory); saves emit v2.
+private const val PROJECT_VERSION = 2
+private const val PROJECT_VERSION_MIN = 1
 private const val MAX_MODEL_ASSET_BYTES = 128 * 1024 * 1024
 private const val MAX_PROJECT_BYTES = 8 * 1024 * 1024
 private const val MAX_SCRIPT_SOURCE_BYTES = 64 * 1024
@@ -59,6 +61,8 @@ data class SceneObject(
     var metallicFactor: Float = 0f,
     var roughnessFactor: Float = 0.68f,
     var scriptSource: String? = null,
+    /** Components from other/newer editors, kept as raw JSON across load/save. */
+    val extraComponents: List<String> = emptyList(),
 )
 
 data class KraftProject(
@@ -122,6 +126,7 @@ data class KraftProject(
                         .put("source", source),
                 )
             }
+            obj.extraComponents.forEach { raw -> components.put(JSONObject(raw)) }
             rows.put(
                 JSONObject()
                     .put("id", obj.id)
@@ -162,7 +167,9 @@ data class KraftProject(
         fun fromJson(root: JSONObject): KraftProject {
             require(root.optString("format") == PROJECT_FORMAT) { "Ce fichier n'est pas un projet Kraft." }
             val version = root.optInt("version", -1)
-            require(version == PROJECT_VERSION) { "Version de projet non prise en charge : $version" }
+            require(version in PROJECT_VERSION_MIN..PROJECT_VERSION) {
+                "Version de projet non prise en charge : $version"
+            }
 
             val project = KraftProject(
                 id = root.optString("projectId").ifBlank { UUID.randomUUID().toString() },
@@ -187,6 +194,7 @@ data class KraftProject(
                 var boxCollider: BoxCollider? = null
                 var modelAsset: String? = null
                 var scriptSource: String? = null
+                val extraComponents = mutableListOf<String>()
                 val components = row.optJSONArray("components") ?: JSONArray()
                 for (componentIndex in 0 until components.length()) {
                     val component = components.getJSONObject(componentIndex)
@@ -232,6 +240,7 @@ data class KraftProject(
                             }
                             scriptSource = source
                         }
+                        else -> extraComponents += component.toString()
                     }
                 }
                 require(position.isFinite() && rotation.isFinite() && scale.isFinite() && spin.isFinite()) {
@@ -271,6 +280,7 @@ data class KraftProject(
                     metallicFactor = metallic,
                     roughnessFactor = roughness,
                     scriptSource = scriptSource,
+                    extraComponents = extraComponents.toList(),
                 )
             }
             return project

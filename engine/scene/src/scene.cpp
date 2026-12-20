@@ -75,6 +75,19 @@ bool validId(std::string_view id) {
     });
 }
 
+// Mirrors the Kotlin editor rule: [A-Za-z0-9-]{1,64}.glb
+bool validModelAsset(std::string_view name) {
+    constexpr std::string_view suffix = ".glb";
+    if (name.size() <= suffix.size() || name.size() > suffix.size() + 64) return false;
+    if (name.substr(name.size() - suffix.size()) != suffix) return false;
+    const auto stem = name.substr(0, name.size() - suffix.size());
+    return std::all_of(stem.begin(), stem.end(), [](unsigned char character) {
+        return (character >= 'a' && character <= 'z') ||
+               (character >= 'A' && character <= 'Z') ||
+               (character >= '0' && character <= '9') || character == '-';
+    });
+}
+
 std::string takeUtf8Characters(std::string_view text, std::size_t maxCharacters) {
     std::size_t index = 0;
     std::size_t count = 0;
@@ -144,6 +157,17 @@ bool validateObject(const SceneObject& object, std::string* error) {
         default:
             setError(error, "Type de primitive invalide.");
             return false;
+    }
+    if (!std::isfinite(object.mesh.metallicFactor) || object.mesh.metallicFactor < 0.0f ||
+        object.mesh.metallicFactor > 1.0f ||
+        !std::isfinite(object.mesh.roughnessFactor) || object.mesh.roughnessFactor < 0.0f ||
+        object.mesh.roughnessFactor > 1.0f) {
+        setError(error, "Métallique et rugosité doivent être finis et compris entre 0 et 1.");
+        return false;
+    }
+    if (!object.mesh.modelAsset.empty() && !validModelAsset(object.mesh.modelAsset)) {
+        setError(error, "La référence de modèle 3D doit être un nom de fichier GLB sûr (1 à 64 caractères [A-Za-z0-9-]).");
+        return false;
     }
     if (object.spin && (!std::isfinite(object.spin->degreesPerSecond) ||
                         std::abs(object.spin->degreesPerSecond) > 1440.0f)) {
@@ -222,7 +246,10 @@ Json projectToJson(const Project& project) {
             {"type", "MeshRenderer"},
             {"primitive", toString(object.mesh.primitive)},
             {"colorArgb", colorToString(object.mesh.colorArgb)},
+            {"metallicFactor", object.mesh.metallicFactor},
+            {"roughnessFactor", object.mesh.roughnessFactor},
         };
+        if (!object.mesh.modelAsset.empty()) mesh["modelAsset"] = object.mesh.modelAsset;
         Json components = Json::array({std::move(transform), std::move(mesh)});
         if (object.spin) {
             components.push_back({
@@ -254,6 +281,13 @@ Json projectToJson(const Project& project) {
                 {"source", object.script->source},
             });
         }
+        for (const auto& extra : object.extraComponents) {
+            try {
+                components.push_back(Json::parse(extra.begin(), extra.end()));
+            } catch (const std::exception&) {
+                // Unparsable leftovers are dropped rather than corrupting the document.
+            }
+        }
         objects.push_back({
             {"id", object.id},
             {"name", object.name},
@@ -274,8 +308,10 @@ Project projectFromJson(const Json& root) {
     if (!root.is_object() || root.value("format", std::string{}) != "kraft-project") {
         throw std::runtime_error("Le fichier n'est pas au format kraft-project.");
     }
-    if (root.at("version").get<std::uint32_t>() != kProjectFormatVersion) {
-        throw std::runtime_error("Cette version du format de projet n'est pas prise en charge.");
+    const auto version = root.at("version").get<std::uint32_t>();
+    if (version < kProjectFormatVersionMin || version > kProjectFormatVersion) {
+        throw std::runtime_error("Cette version de format de projet n'est pas prise en charge : " +
+                                 std::to_string(version));
     }
 
     Project project;
@@ -308,6 +344,18 @@ Project projectFromJson(const Json& root) {
                     throw std::runtime_error("Primitive inconnue : " + primitive);
                 }
                 object.mesh.colorArgb = colorFromJson(component.value("colorArgb", Json{}), object.mesh.colorArgb);
+                object.mesh.metallicFactor = component.value("metallicFactor", object.mesh.metallicFactor);
+                object.mesh.roughnessFactor = component.value("roughnessFactor", object.mesh.roughnessFactor);
+                object.mesh.modelAsset = component.value("modelAsset", std::string{});
+                if (!std::isfinite(object.mesh.metallicFactor) || object.mesh.metallicFactor < 0.0f ||
+                    object.mesh.metallicFactor > 1.0f ||
+                    !std::isfinite(object.mesh.roughnessFactor) || object.mesh.roughnessFactor < 0.0f ||
+                    object.mesh.roughnessFactor > 1.0f) {
+                    throw std::runtime_error("Le matériau PBR doit rester entre 0 et 1.");
+                }
+                if (!object.mesh.modelAsset.empty() && !validModelAsset(object.mesh.modelAsset)) {
+                    throw std::runtime_error("La référence de modèle 3D est invalide.");
+                }
             } else if (type == "Spin") {
                 object.spin = SpinBehavior{component.at("degreesPerSecond").get<float>()};
             } else if (type == "RigidBody") {
@@ -339,7 +387,11 @@ Project projectFromJson(const Json& root) {
                 }
                 object.script = std::move(script);
             }
-            // Unknown component types are ignored so older runtimes can still read newer projects.
+            // Unknown component types are kept verbatim so a load/save cycle never
+            // drops data written by a newer editor (kraft-project v2).
+            else {
+                object.extraComponents.push_back(component.dump());
+            }
         }
 
         std::string error;

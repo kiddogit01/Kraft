@@ -10,7 +10,11 @@
 
 namespace kraft::scene {
 
-inline constexpr std::uint32_t kProjectFormatVersion = 1;
+// Written format version. Readers accept every version in
+// [kProjectFormatVersionMin, kProjectFormatVersion] and migrate in memory
+// (v1 documents keep loading; saving always emits the current version).
+inline constexpr std::uint32_t kProjectFormatVersion = 2;
+inline constexpr std::uint32_t kProjectFormatVersionMin = 1;
 inline constexpr std::size_t kMaxSceneObjects = 512;
 inline constexpr std::size_t kMaxScriptSourceBytes = 64 * 1024;
 
@@ -35,6 +39,11 @@ enum class PrimitiveKind {
 struct MeshRenderer {
     PrimitiveKind primitive = PrimitiveKind::Cube;
     std::uint32_t colorArgb = 0xFFE87030u;
+    // Metallic-roughness factors shared with the Kotlin editor (kraft-project v2).
+    float metallicFactor = 0.0f;
+    float roughnessFactor = 0.68f;
+    // Project-local GLB asset name ("<id>.glb"); empty for procedural primitives.
+    std::string modelAsset;
 };
 
 struct SpinBehavior {
@@ -67,6 +76,9 @@ struct SceneObject {
     std::optional<RigidBody> rigidBody;
     std::optional<BoxCollider> boxCollider;
     std::optional<ScriptBehavior> script;
+    // Components written by newer editors that this runtime does not understand,
+    // kept as raw JSON so a load/save cycle never drops them.
+    std::vector<std::string> extraComponents;
 };
 
 class Scene {

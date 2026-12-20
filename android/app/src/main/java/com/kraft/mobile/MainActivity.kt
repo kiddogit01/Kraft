@@ -5,17 +5,16 @@ import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.activity.compose.setContent
 import com.google.android.filament.utils.Utils
@@ -132,13 +131,3 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 }
-
-@Composable
-private fun kraftStudioColorScheme() = darkColorScheme(
-    primary = Color(0xFF83A9FF),
-    onPrimary = Color(0xFF111826),
-    secondary = Color(0xFF54C791),
-    background = Color(0xFF0D1019),
-    surface = Color(0xFF171D2A),
-    onSurface = Color(0xFFE1E7F2),
-)
