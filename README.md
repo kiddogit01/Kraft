@@ -4,6 +4,12 @@ Moteur 3D multiplateforme visant Android et iOS (cœur C++, rendu Filament, édi
 
 ## État actuel
 
+- **Phase 1 — audit intégral, architecture et plan de développement : livrée le 2026-12-20.**
+  Voir [`docs/phase-1-audit-architecture.md`](docs/phase-1-audit-architecture.md) : vérifications
+  exécutées (builds et tests), rapport technique complet (fonctionne / partiel / absent / mal
+  conçu / conserver / reconstruire), comparaison des architectures A (fork Godot) / B (moteur
+  pur) / **C (hybride — retenue)**, décisions D1–D10 et plan de phases vérifiables.
+  Aucune reconstruction destructive : les fondations existantes sont conservées.
 - **Étape 0 — audit et proposition : terminée, choix confirmés le 2026-12-18 (révision 3).** Voir [`docs/etape-0-audit-et-proposition.md`](docs/etape-0-audit-et-proposition.md) : état du dépôt, environnement de build, cible matérielle (**OnePlus 12R / Snapdragon 8 Gen 2**), matrice des capacités de Filament (natives / à implémenter / non prouvées), niveaux de qualité et dégradation thermique, portier de validation du renderer, feuille de route.
 - **Étape 1 — socle compilable : livrée et vérifiée le 2026-12-18.** Voir [`docs/build-desktop.md`](docs/build-desktop.md) pour les commandes détaillées et le détail des vérifications. Livré :
   - structure CMake (`engine/core`, `engine/render`, `samples/hello_cube`, `tests/`) ;
