@@ -90,6 +90,23 @@ void testValidation() {
     auto valid = cube("valid");
     valid.name = "Sphère du joueur";
     CHECK(scene.addObject(std::move(valid), &error));
+
+    auto badMetallic = cube("bad-metallic");
+    badMetallic.mesh.metallicFactor = 1.5f;
+    CHECK(!scene.addObject(std::move(badMetallic), &error));
+    CHECK(error.find("Métallique") != std::string::npos);
+
+    auto badRoughness = cube("bad-roughness");
+    badRoughness.mesh.roughnessFactor = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!scene.addObject(std::move(badRoughness), &error));
+
+    auto badAsset = cube("bad-asset");
+    badAsset.mesh.modelAsset = "../escape.glb";
+    CHECK(!scene.addObject(std::move(badAsset), &error));
+
+    auto goodAsset = cube("good-asset");
+    goodAsset.mesh.modelAsset = "crate-12.glb";
+    CHECK(scene.addObject(std::move(goodAsset), &error));
 }
 
 void testAndroidProjectFixture(const std::filesystem::path& directory) {
@@ -146,6 +163,11 @@ void testAndroidProjectFixture(const std::filesystem::path& directory) {
     CHECK(std::abs(sphere->boxCollider->size.x - 1.0f) < 0.0001f);
     CHECK(sphere->script.has_value());
     CHECK(sphere->script->source == "function on_update(dt) kraft.translate(dt, 0, 0) end");
+    CHECK(sphere->extraComponents.size() == 1);
+    CHECK(sphere->extraComponents[0].find("FutureComponent") != std::string::npos);
+    CHECK(std::abs(sphere->mesh.metallicFactor - 0.0f) < 0.0001f);   // v1 default
+    CHECK(std::abs(sphere->mesh.roughnessFactor - 0.68f) < 0.0001f); // v1 default
+    CHECK(sphere->mesh.modelAsset.empty());
 
     std::ifstream fixtureInput(file);
     std::ostringstream fixtureJson;
@@ -232,6 +254,89 @@ void testStarterScene() {
     CHECK(project.scene.objects()[1].spin.has_value());
 }
 
+// kraft-project v1 stays readable; saving always emits v2 with full material
+// fidelity and without dropping components written by unknown editors.
+void testVersionTwoMigration(const std::filesystem::path& directory) {
+    using namespace kraft::scene;
+    const std::string v1 = R"json({
+      "format": "kraft-project",
+      "version": 1,
+      "projectId": "migration-001",
+      "name": "Migration",
+      "scene": {"objects": [
+        {"id": "crate-001", "name": "Caisse", "components": [
+          {"type": "Transform", "position": [1.0, 2.0, 3.0], "rotationDegrees": [0.0, 45.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+          {"type": "MeshRenderer", "primitive": "cube", "colorArgb": "#FFFF0000",
+           "metallicFactor": 0.4, "roughnessFactor": 0.25, "modelAsset": "crate-9.glb"},
+          {"type": "FutureComponent", "enabled": true, "level": 3}
+        ]}
+      ]}
+    })json";
+
+    Project project;
+    std::string error;
+    CHECK(Project::fromJson(v1, project, &error));
+    const auto* crate = project.scene.find("crate-001");
+    CHECK(crate != nullptr);
+    CHECK(std::abs(crate->mesh.metallicFactor - 0.4f) < 0.0001f);
+    CHECK(std::abs(crate->mesh.roughnessFactor - 0.25f) < 0.0001f);
+    CHECK(crate->mesh.modelAsset == "crate-9.glb");
+    CHECK(crate->extraComponents.size() == 1);
+    CHECK(crate->extraComponents[0].find("FutureComponent") != std::string::npos);
+
+    const auto file = directory / "migration.kraft.json";
+    CHECK(project.save(file, &error));
+
+    std::ifstream firstInput(file);
+    std::ostringstream firstDump;
+    firstDump << firstInput.rdbuf();
+    firstInput.close();
+    CHECK(firstDump.str().find("\"version\": 2") != std::string::npos);
+    CHECK(firstDump.str().find("\"metallicFactor\": 0.4") != std::string::npos);
+    CHECK(firstDump.str().find("\"modelAsset\": \"crate-9.glb\"") != std::string::npos);
+    CHECK(firstDump.str().find("FutureComponent") != std::string::npos);
+
+    Project reloaded;
+    CHECK(Project::load(file, reloaded, &error));
+    const auto* again = reloaded.scene.find("crate-001");
+    CHECK(again != nullptr);
+    CHECK(std::abs(again->mesh.metallicFactor - 0.4f) < 0.0001f);
+    CHECK(std::abs(again->mesh.roughnessFactor - 0.25f) < 0.0001f);
+    CHECK(again->mesh.modelAsset == "crate-9.glb");
+    CHECK(again->extraComponents.size() == 1);
+
+    // A second load/save cycle is byte-stable (no drift, no data loss).
+    CHECK(reloaded.save(file, &error));
+    std::ifstream secondInput(file);
+    std::ostringstream secondDump;
+    secondDump << secondInput.rdbuf();
+    CHECK(firstDump.str() == secondDump.str());
+
+    // Out-of-range PBR factors and unsafe asset names are rejected on read.
+    const std::string badMaterial = R"json({
+      "format": "kraft-project", "version": 1, "projectId": "bad-mat", "name": "Bad",
+      "scene": {"objects": [{"id": "b1", "name": "B", "components": [
+        {"type": "Transform", "position": [0,0,0], "rotationDegrees": [0,0,0], "scale": [1,1,1]},
+        {"type": "MeshRenderer", "primitive": "cube", "colorArgb": "#FFFFFFFF", "metallicFactor": 1.5}
+      ]}]}
+    })json";
+    Project rejected;
+    CHECK(!Project::fromJson(badMaterial, rejected, &error));
+    CHECK(!error.empty());
+
+    const std::string badAsset = R"json({
+      "format": "kraft-project", "version": 1, "projectId": "bad-asset", "name": "Bad",
+      "scene": {"objects": [{"id": "b2", "name": "B", "components": [
+        {"type": "Transform", "position": [0,0,0], "rotationDegrees": [0,0,0], "scale": [1,1,1]},
+        {"type": "MeshRenderer", "primitive": "cube", "colorArgb": "#FFFFFFFF", "modelAsset": "../evil.glb"}
+      ]}]}
+    })json";
+    CHECK(!Project::fromJson(badAsset, rejected, &error));
+
+    const std::string unsupported = R"json({"format":"kraft-project","version":3,"scene":{"objects":[]}})json";
+    CHECK(!Project::fromJson(unsupported, rejected, &error));
+}
+
 void testEmptyScriptComponentPersists(const std::filesystem::path& directory) {
     using namespace kraft::scene;
     Project project = Project::empty("Script vierge");
@@ -265,6 +370,7 @@ int main() {
         testProjectRoundTripAndAtomicReplacement(directory);
         testInvalidFilesLeaveOutputUntouched(directory);
         testStarterScene();
+        testVersionTwoMigration(directory);
         testEmptyScriptComponentPersists(directory);
 
         std::filesystem::remove_all(directory, error);

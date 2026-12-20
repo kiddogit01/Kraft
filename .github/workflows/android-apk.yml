@@ -51,19 +51,78 @@ jobs:
             fi
           done
 
-      - name: Set up Gradle 8.8 (Filament Android + Compose editor)
+      - name: Set up Gradle caching (wrapper provides Gradle 8.8)
         uses: gradle/actions/setup-gradle@v4
+
+      # Robolectric télécharge ses jars android-all via HTTP au lancement des
+      # tests (~/.m2/repository) : hors cache Gradle. Le cache évite ce
+      # téléchargement à chaque run ; le retry du step couvre le1er run froid.
+      - name: Cache Robolectric android-all (local Maven repo)
+        uses: actions/cache@v4
         with:
-          gradle-version: '8.8'
+          path: ~/.m2/repository
+          key: robolectric-m2-${{ runner.os }}-${{ hashFiles('android/app/build.gradle') }}
+
+      - name: Run JVM unit tests (documents, store, GLB, migration v1 -> v2)
+        shell: bash
+        run: |
+          set -o pipefail
+          run_tests() {
+            ./gradlew --no-daemon --stacktrace -p android :app:testDebugUnitTest 2>&1 | tee android-test.log
+          }
+          attempt=1
+          until run_tests; do
+            if [[ $attempt -ge 3 ]]; then
+              details="$(grep -E '(FAILURE:|What went wrong:|Caused by:|Execution failed for task|requires|compileSdk|minAgp|SDK version|tests? failed|error:|e: )' android-test.log | tail -n 50 | paste -sd ' ' -)"
+              if [[ -z "$details" ]]; then
+                details="$(tail -n 40 android-test.log | paste -sd ' ' -)"
+              fi
+              echo "::error title=Tests JVM Kraft Studio::$details"
+              # Noms des tests échoués, lus dans les rapports JUnit XML
+              # (les logs bruts du runner sont inaccessibles depuis l'extérieur).
+              python3 - <<'PY' || true
+          import glob
+          import xml.etree.ElementTree as ET
+          found = False
+          for path in glob.glob("android/app/build/test-results/testDebugUnitTest/*.xml"):
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  continue
+              for case in root.iter("testcase"):
+                  for tag in ("failure", "error"):
+                      for node in case.findall(tag):
+                          found = True
+                          msg = (node.get("message") or (node.text or "")).replace("\n", " ")[:500]
+                          name = "{}#{}".format(case.get("classname"), case.get("name"))
+                          print("::error title=Test échoué::{} — {}".format(name, msg))
+          if not found:
+              print("::warning title=Tests JVM::échec sans XML de test identifiable")
+          PY
+              exit 1
+            fi
+            # Échec souvent réseau (téléchargement android-all par Robolectric,
+            # run push + PR concurrents) : nouvelle tentative ; un échec réel
+            # des tests se reproduit à chaque tentative.
+            echo "::warning title=Tests JVM — tentative $attempt échouée, nouvelle tentative (téléchargement Robolectric ?)"
+            sleep $((attempt * 30))
+            attempt=$((attempt + 1))
+          done
+          # Surface Robolectric/JUnit results in the job summary + annotation.
+          find android/app/build/test-results -name '*.xml' -exec grep -H -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' {} \; || true
+          total=$(find android/app/build/test-results -name '*.xml' 2>/dev/null | xargs -r grep -ho 'tests="[0-9]*"' | grep -o '[0-9]*' | awk '{s+=$1} END{print s+0}')
+          fails=$(find android/app/build/test-results -name '*.xml' 2>/dev/null | xargs -r grep -ho 'failures="[0-9]*"' | grep -o '[0-9]*' | awk '{s+=$1} END{print s+0}')
+          errs=$(find android/app/build/test-results -name '*.xml' 2>/dev/null | xargs -r grep -ho 'errors="[0-9]*"' | grep -o '[0-9]*' | awk '{s+=$1} END{print s+0}')
+          echo "::notice title=Tests JVM Kraft Studio::${total} tests, ${fails} échecs, ${errs} erreurs"
 
       - name: Build debug APK
         shell: bash
         run: |
           set -o pipefail
-          if ! gradle --no-daemon --stacktrace -p android :app:assembleDebug 2>&1 | tee android-build.log; then
-            details="$(grep -E '(FAILURE:|What went wrong:|Execution failed for task|requires|AAR metadata|compileSdk|Minimum supported|Could not resolve|Could not find|No matching variant|e: | error:)' android-build.log | tail -n 40 | paste -sd ' ' -)"
+          if ! ./gradlew --no-daemon --stacktrace -p android :app:assembleDebug 2>&1 | tee android-build.log; then
+            details="$(grep -E '(FAILURE:|What went wrong:|Caused by:|Execution failed for task|requires|AAR metadata|compileSdk|Minimum supported|Could not resolve|Could not find|No matching variant|e: | error:)' android-build.log | tail -n 50 | paste -sd ' ' -)"
             if [[ -z "$details" ]]; then
-              details="$(tail -n 35 android-build.log | paste -sd ' ' -)"
+              details="$(tail -n 40 android-build.log | paste -sd ' ' -)"
             fi
             echo "::error title=Build Kraft Studio Android::$details"
             exit 1
@@ -81,7 +140,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Kraft-Android-arm64-v0.3.0-debug
+          name: Kraft-Android-arm64-v0.4.1-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
@@ -97,14 +156,14 @@ jobs:
       - name: Download APK artifact
         uses: actions/download-artifact@v4
         with:
-          name: Kraft-Android-arm64-v0.3.0-debug
+          name: Kraft-Android-arm64-v0.4.1-debug
           path: dist
 
       - name: Attach APK to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mv dist/app-debug.apk dist/Kraft-Studio-v0.3.0-arm64-debug.apk
+          mv dist/app-debug.apk dist/Kraft-Studio-v0.4.1-arm64-debug.apk
           gh release upload "${{ github.event.inputs.release_tag }}" \
-            dist/Kraft-Studio-v0.3.0-arm64-debug.apk \
+            dist/Kraft-Studio-v0.4.1-arm64-debug.apk \
             --repo "$GITHUB_REPOSITORY" --clobber

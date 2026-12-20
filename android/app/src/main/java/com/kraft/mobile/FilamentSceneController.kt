@@ -2,16 +2,21 @@ package com.kraft.mobile
 
 import android.content.Context
 import android.graphics.Color
+import android.util.Log
 import android.view.Choreographer
 import android.view.SurfaceView
 import android.view.View
 import com.google.android.filament.EntityManager
+import com.google.android.filament.IndirectLight
+import com.google.android.filament.LightManager
 import com.google.android.filament.Skybox
+import com.google.android.filament.Viewport
 import com.google.android.filament.View as FilamentView
 import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.FilamentAsset
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
+import com.google.android.filament.utils.Manipulator
 import com.google.android.filament.utils.ModelViewer
 import com.kraft.mobile.editor.GlbSceneBuilder
 import com.kraft.mobile.editor.KraftProject
@@ -58,13 +63,54 @@ class FilamentSceneController {
     private var runtimeError by mutableStateOf<String?>(null)
     val errorMessage: String? get() = renderError ?: runtimeError
 
+    /**
+     * Device-facing render diagnostics, shown as a chip in the viewport so a
+     * black screen can be attributed precisely on a real device: surface
+     * attached, Filament engine created, first image actually presented.
+     */
+    data class ViewportStatus(
+        val surfaceAttached: Boolean = false,
+        val engineReady: Boolean = false,
+        val imageRendered: Boolean = false,
+        val lastStage: String = "démarrage",
+    )
+
+    var status by mutableStateOf(ViewportStatus())
+        private set
+    private var imageRenderedOnce = false
+
+    private fun publishStatus(stage: String) {
+        status = ViewportStatus(
+            surfaceAttached = surface?.isAttachedToWindow == true,
+            engineReady = viewer != null,
+            imageRendered = imageRenderedOnce,
+            lastStage = stage,
+        )
+        Log.i("KraftViewport", "statut: $status")
+    }
+
     private val choreographer = Choreographer.getInstance()
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             frameScheduled = false
+            // Owners (pause/detach) cancel the callback; resume/attach reschedule.
+            // A failed render attempt does NOT stop the loop: scheduleFrame below
+            // keeps the Choreographer alive until pause or detach.
             if (!activityResumed || surface?.isAttachedToWindow != true || viewer == null) return
             updateBehaviors(frameTimeNanos)
-            viewer?.render(frameTimeNanos)
+            val current = viewer ?: return
+            val presented = try {
+                current.render(frameTimeNanos)
+            } catch (error: Throwable) {
+                renderError = "Échec du rendu : ${error.message ?: error.javaClass.simpleName}"
+                Log.e("KraftViewport", "render a échoué", error)
+                false
+            }
+            if (presented && !imageRenderedOnce) {
+                imageRenderedOnce = true
+                Log.i("KraftViewport", "première image présentée (t=$frameTimeNanos)")
+                publishStatus("image reçue")
+            }
             scheduleFrame()
         }
     }
@@ -81,14 +127,17 @@ class FilamentSceneController {
         }
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
+                Log.i("KraftViewport", "SurfaceView attachée ${view.width}x${view.height}")
                 ensureViewer(context, view)
                 if (previewMode && nativeRuntimeHandle == 0L) startNativeRuntime()
                 scheduleFrame()
+                publishStatus("surface attachée")
             }
 
             override fun onViewDetachedFromWindow(v: View) {
                 choreographer.removeFrameCallback(frameCallback)
                 frameScheduled = false
+                imageRenderedOnce = false
                 // Release separately loaded GLBs before ModelViewer destroys the shared engine.
                 destroyImportedResources()
                 // ModelViewer registers its own detach handler and destroys its Filament engine.
@@ -97,6 +146,7 @@ class FilamentSceneController {
                 renderedRevision = -1
                 spinOffsets.clear()
                 stopNativeRuntime()
+                publishStatus("surface détachée")
             }
         })
         view.post { ensureViewer(context, view) }
@@ -209,13 +259,41 @@ class FilamentSceneController {
     private fun ensureViewer(context: Context, target: SurfaceView) {
         if (viewer != null || target.width <= 0 || target.height <= 0 || !target.isAttachedToWindow) return
         try {
-            val created = ModelViewer(target)
+            // Camera homes on the world origin: primitive transforms are true world
+            // coordinates (no scene normalization), matching what the inspector shows.
+            val manipulator = Manipulator.Builder()
+                .targetPosition(0f, 0f, 0f)
+                .orbitHomePosition(0f, 0f, 6f)
+                .viewport(target.width, target.height)
+                .build(Manipulator.Mode.ORBIT)
+            val created = ModelViewer(target, manipulator = manipulator)
             created.scene.skybox = Skybox.Builder()
-                .color(0.035f, 0.045f, 0.07f, 1.0f)
+                .color(0.05f, 0.06f, 0.085f, 1.0f)
+                .build(created.engine)
+            // Explicit viewport + lens projection at creation time: never depend
+            // solely on a later surfaceChanged to make the projection non-degenerate.
+            created.view.setViewport(Viewport(0, 0, target.width, target.height))
+            created.camera.setLensProjection(
+                28.0,
+                target.width.toDouble() / target.height.toDouble(),
+                0.05,
+                1000.0,
+            )
+            // Lighting: ModelViewer creates only a vertical SUN and NO indirect
+            // light, which leaves every camera-facing face at N·L = 0 (pure black
+            // against the near-black skybox). Angle the sun toward the camera and
+            // add a uniform ambient fill. Documented in docs/render-consistency.md.
+            val sunInstance = created.engine.lightManager.getInstance(created.light)
+            if (sunInstance != 0) {
+                created.engine.lightManager.setDirection(sunInstance, -0.45f, -0.75f, -0.49f)
+            }
+            created.scene.indirectLight = IndirectLight.Builder()
+                .intensity(20_000f)
                 .build(created.engine)
             created.view.antiAliasing = FilamentView.AntiAliasing.FXAA
             created.view.isPostProcessingEnabled = true
             viewer = created
+            Log.i("KraftViewport", "ModelViewer créé ${target.width}x${target.height}")
             val modelMaterialProvider = UbershaderProvider(created.engine)
             importedMaterialProvider = modelMaterialProvider
             importedAssetLoader = AssetLoader(created.engine, modelMaterialProvider, EntityManager.get())
@@ -224,9 +302,28 @@ class FilamentSceneController {
             project?.let { rebuildScene() }
             renderError = null
             scheduleFrame()
+            publishStatus("moteur prêt")
         } catch (error: Throwable) {
             renderError = "Filament n'a pas pu démarrer : ${error.message ?: error.javaClass.simpleName}"
+            Log.e("KraftViewport", "échec d'initialisation Filament", error)
+            publishStatus("échec moteur")
         }
+    }
+
+    /**
+     * Manual recovery entry point (viewport error chip): re-attempts engine
+     * creation or a failed scene rebuild on the existing surface.
+     */
+    fun retry(context: Context) {
+        val current = surface ?: return
+        if (current.width > 0 && current.height > 0 && current.isAttachedToWindow) {
+            if (viewer == null) {
+                ensureViewer(context, current)
+            } else if (renderedRevision != projectRevision) {
+                rebuildScene()
+            }
+        }
+        scheduleFrame()
     }
 
     private fun rebuildScene() {
@@ -249,15 +346,19 @@ class FilamentSceneController {
                         rewind()
                     }
                 currentViewer.loadModelGlb(currentBuffer!!)
-                currentViewer.transformToUnitCube()
+                // No transformToUnitCube(): project coordinates stay WYSIWYG so the
+                // values edited in the inspector are the rendered world coordinates.
             }
             currentProject.objects.filter { it.modelAsset != null }.forEach { obj ->
                 loadImportedModel(currentViewer, currentProject, obj)
             }
             renderedRevision = projectRevision
             renderError = null
+            Log.i("KraftViewport", "scène reconstruite (révision $projectRevision)")
         } catch (error: Throwable) {
             renderError = "Impossible de charger la scène : ${error.message ?: error.javaClass.simpleName}"
+            Log.e("KraftViewport", "échec de reconstruction de la scène", error)
+            publishStatus("échec scène")
         }
     }
 
@@ -320,32 +421,24 @@ class FilamentSceneController {
                 animator.updateBoneMatrices()
             }
         }
-        val runtimeTransforms = if (nativeRuntimeHandle != 0L) {
+        val runtimeUpdates = if (nativeRuntimeHandle != 0L) {
             runCatching { NativeSceneRuntime.step(nativeRuntimeHandle, deltaSeconds) }
                 .onFailure { error ->
                     renderError = "Échec du runtime C++ : ${error.message ?: error.javaClass.simpleName}"
                     stopNativeRuntime()
                 }
                 .getOrNull()
+                ?.let(::parseRuntimeTransforms)
                 ?.also { consumeScriptDiagnostics() }
         } else null
 
-        currentProject.objects.forEachIndexed { index, obj ->
+        currentProject.objects.forEach { obj ->
             var spinOffset = spinOffsets[obj.id] ?: 0f
             if (obj.spinDegreesPerSecond != 0f) {
                 spinOffset = (spinOffset + obj.spinDegreesPerSecond * deltaSeconds) % 360f
                 spinOffsets[obj.id] = spinOffset
             }
-            val runtimeTransform = runtimeTransforms?.takeIf {
-                it.size >= (index + 1) * 9
-            }?.let {
-                val offset = index * 9
-                RuntimeTransform(
-                    position = Vec3(it[offset], it[offset + 1], it[offset + 2]),
-                    rotation = Vec3(it[offset + 3], it[offset + 4], it[offset + 5]),
-                    scale = Vec3(it[offset + 6], it[offset + 7], it[offset + 8]),
-                )
-            }
+            val runtimeTransform = runtimeUpdates?.get(obj.id)
             if (obj.spinDegreesPerSecond != 0f || runtimeTransform != null) {
                 applyTransform(
                     obj,
@@ -356,6 +449,28 @@ class FilamentSceneController {
                 )
             }
         }
+    }
+
+    /**
+     * Unpacks the native `Object[]{ String[] ids, float[] packed }` payload into a map
+     * keyed by scene object ID. Returns null when the payload shape is inconsistent —
+     * a mismatched payload must never be applied by array position.
+     */
+    private fun parseRuntimeTransforms(payload: Array<out Any?>): Map<String, RuntimeTransform>? {
+        val ids = payload.getOrNull(0) as? Array<*> ?: return null
+        val values = payload.getOrNull(1) as? FloatArray ?: return null
+        if (values.size != ids.size * 9) return null
+        val updates = HashMap<String, RuntimeTransform>(ids.size)
+        for (index in ids.indices) {
+            val id = ids[index] as? String ?: return null
+            val offset = index * 9
+            updates[id] = RuntimeTransform(
+                position = Vec3(values[offset], values[offset + 1], values[offset + 2]),
+                rotation = Vec3(values[offset + 3], values[offset + 4], values[offset + 5]),
+                scale = Vec3(values[offset + 6], values[offset + 7], values[offset + 8]),
+            )
+        }
+        return updates
     }
 
     private fun applyTransform(

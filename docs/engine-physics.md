@@ -25,10 +25,10 @@ cmake --build build-scene --parallel 2
 ctest --test-dir build-scene --output-on-failure
 ```
 
-Cette tranche a été compilée avec GCC 12.2/CMake 4.5.1, et les 2 exécutables de tests CTest sont passés. La CI a également un job séparé `scene-model` pour ce build sans Filament.
+Cette tranche a été compilée avec GCC 12.2/CMake 4.5.1, et **4 suites CTest** sont passées (`build-scene` : scene, physics, scripting, play). La CI a également un job séparé `scene-model` pour ce build sans Filament.
 
 ## Limites importantes
 
 Ce n'est **pas** un moteur physique général : les rotations ne modifient pas les boîtes, aucun mesh collider, CCD, friction, contraintes/joints, sommeil, véhicule ou simulation de ragdoll n'est fourni. Il n'existe pas encore de callbacks de script sur collision ni d'éditeur de règles de jeu.
 
-L'éditeur Android sait enregistrer les composants `RigidBody` et `BoxCollider`. Le contrôleur Play contient maintenant un pont JNI qui crée une session native à partir du JSON v1, appelle ce solveur par frame et applique les positions retournées au viewport Filament Kotlin. **Cette intégration n'a pas encore été compilée ni essayée sur appareil** : elle ne doit pas être considérée comme validée. Le rendu reste Kotlin/Filament et aucun APK de jeu autonome n'est produit.
+L'éditeur Android sait enregistrer les composants `RigidBody` et `BoxCollider`. Le contrôleur Play contient un pont JNI (Phase 2) qui crée une session native `engine/play` à partir du document JSON (v1 ou v2), appelle ce solveur par frame avec un delta borné, et applique les positions retournées au viewport Filament Kotlin **par ID d'objet** (`Object[]{ String[] ids, float[] }` — jamais par index). Le contrat d'échange est testé des deux côtés : `kraft_play_tests` (natif) et les tests JVM Robolectric ; le build Android complet est vérifié en CI à chaque push. **Reste non validé : l'exécution sur appareil réel** (validation par le porteur de l'APK). Le rendu reste Kotlin/Filament et aucun APK de jeu autonome n'est produit.

@@ -5,22 +5,23 @@ import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Surface
-import androidx.activity.compose.setContent
+import androidx.compose.ui.graphics.Color
 import com.google.android.filament.utils.Utils
-import com.kraft.mobile.editor.KraftProject
-import com.kraft.mobile.editor.ProjectStore
 
 internal enum class StudioOrientationMode(
     val preferenceValue: String,
@@ -48,9 +49,21 @@ internal enum class StudioOrientationMode(
     }
 }
 
+/**
+ * Launcher activity. Starts on the HOME screen (see [KraftApp]): no project is
+ * seeded or loaded automatically — the editor opens only after an explicit
+ * create/open action from the user.
+ *
+ * Edge-to-edge (targetSdk 35 default): the app draws behind the system bars, so
+ * every screen pads its content with `WindowInsets.safeDrawing` to keep the UI
+ * out of the status bar, display cutouts and the navigation bar (gesture mode
+ * included). System bar colors are not forced and the status bar is never hidden.
+ */
 class MainActivity : ComponentActivity() {
     companion object {
-        init { Utils.init() }
+        init {
+            Utils.init()
+        }
     }
 
     private lateinit var viewportController: FilamentSceneController
@@ -58,41 +71,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.statusBarColor = android.graphics.Color.rgb(13, 16, 25)
-        window.navigationBarColor = android.graphics.Color.rgb(13, 16, 25)
         orientationMode = StudioOrientationMode.load(this)
         requestedOrientation = orientationMode.requestedOrientation
-        hideStatusBar()
         viewportController = FilamentSceneController()
-
-        val savedProject = ProjectStore.loadMostRecent(this)
-        val settings = getSharedPreferences("kraft_studio_preferences", MODE_PRIVATE)
-        val seededStarterBefore = settings.getBoolean("starter_scene_seeded", false)
-        val shouldSeedStarter = savedProject == null ||
-            (!seededStarterBefore && savedProject.name == "Mon jeu" && savedProject.objects.isEmpty())
-        val project = if (shouldSeedStarter) {
-            val starter = KraftProject.starter(savedProject?.name ?: "Mon jeu").let { created ->
-                savedProject?.let { created.copy(id = it.id) } ?: created
-            }
-            runCatching { ProjectStore.save(this, starter) }
-                .onSuccess { settings.edit().putBoolean("starter_scene_seeded", true).apply() }
-            starter
-        } else {
-            if (!seededStarterBefore) settings.edit().putBoolean("starter_scene_seeded", true).apply()
-            savedProject ?: KraftProject.starter("Mon jeu")
-        }
-
         setContent {
             MaterialTheme(colorScheme = kraftStudioColorScheme()) {
-                Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0D1019)) {
-                    KraftStudioScreen(
-                        viewportController = viewportController,
-                        initialProject = project,
-                        orientationMode = orientationMode,
-                        onOrientationModeChange = ::applyOrientationMode,
-                    )
-                }
+                KraftApp(
+                    viewportController = viewportController,
+                    orientationMode = orientationMode,
+                    onOrientationModeChange = ::applyOrientationMode,
+                )
             }
         }
     }
@@ -101,24 +91,10 @@ class MainActivity : ComponentActivity() {
         orientationMode = mode
         StudioOrientationMode.save(this, mode)
         requestedOrientation = mode.requestedOrientation
-        hideStatusBar()
-    }
-
-    private fun hideStatusBar() {
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.statusBars())
-        }
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideStatusBar()
     }
 
     override fun onResume() {
         super.onResume()
-        hideStatusBar()
         if (::viewportController.isInitialized) viewportController.resume()
     }
 
@@ -133,12 +109,34 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Root of the UI: mandatory home screen ⇄ editor router. The initial state is
+ * always [StudioRoute.Home]; the editor is entered only through
+ * [StudioRouter.openProject] (explicit create or open).
+ */
 @Composable
-private fun kraftStudioColorScheme() = darkColorScheme(
-    primary = Color(0xFF83A9FF),
-    onPrimary = Color(0xFF111826),
-    secondary = Color(0xFF54C791),
-    background = Color(0xFF0D1019),
-    surface = Color(0xFF171D2A),
-    onSurface = Color(0xFFE1E7F2),
-)
+internal fun KraftApp(
+    viewportController: FilamentSceneController,
+    orientationMode: StudioOrientationMode,
+    onOrientationModeChange: (StudioOrientationMode) -> Unit,
+) {
+    val router = rememberSaveable(saver = StudioRouter.Saver) { StudioRouter() }
+    Surface(Modifier.fillMaxSize(), color = Color(0xFF0D1019)) {
+        Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
+            when (val route = router.current) {
+                StudioRoute.Home -> HomeScreen(
+                    orientationMode = orientationMode,
+                    onOrientationModeChange = onOrientationModeChange,
+                    onOpenProject = { id -> router.openProject(id) },
+                )
+                is StudioRoute.Editor -> KraftStudioScreen(
+                    viewportController = viewportController,
+                    projectId = route.projectId,
+                    orientationMode = orientationMode,
+                    onOrientationModeChange = onOrientationModeChange,
+                    onExit = { router.closeEditor() },
+                )
+            }
+        }
+    }
+}

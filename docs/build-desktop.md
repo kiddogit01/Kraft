@@ -50,7 +50,7 @@ Cette configuration valide le format de projet partagé avec l'éditeur Android,
 
 ### 1. `scripts/setup_deps.sh`
 Télécharge depuis GitHub (codeload) des tarballs **épinglés par tag/commit et vérifiés en sha256**
-dans `third_party/` (ignoré par git) : Filament v1.82.0, SDL3 release-3.4.22, GoogleTest v1.18.0,
+dans `third_party/` (ignoré par git) : Filament v1.75.1 (pin unique côté desktop **et** Android), SDL3 release-3.4.22, GoogleTest v1.18.0,
 Vulkan-Headers/Loader (SDK 1.4.370.0), SwiftShader (commit épinglé), stb et nlohmann/json v3.11.3.
 L'option `--scene-only` ne récupère que nlohmann/json, nécessaire au modèle C++ de projet.
 
@@ -81,7 +81,7 @@ Notes sandbox : si `pkg-config` est absent, le script crée un **stub local** (`
 Tout ce qui suit a été **exécuté et observé** dans la sandbox (2 CPU, sans GPU ni affichage) :
 
 - [x] `./scripts/setup_deps.sh --scene-only` : nlohmann/json v3.11.3 téléchargé et sha256 vérifié.
-- [x] `./scripts/build_filament.sh` : Filament v1.82.0 construit (**clang 22.1.8 via
+- [x] `./scripts/build_filament.sh` : Filament **v1.75.1** construit en CI (job « Linux — build + tests », run 50652965357) — ré-alignement Phase 2 (desktop = Android) ; build initial documenté en v1.82.0 (**clang 22.1.8 via
       `pip install ziglang`**, 1 504 cibles, mode Vulkan seul) et installé dans
       `third_party/filament-install/` (en-têtes, libs statiques, `matc`).
 - [x] `./scripts/build_vulkan_swiftshader.sh` : loader Vulkan + ICD

@@ -10,7 +10,10 @@
 - `RigidBody` facultatif : masse, gravité, état cinématique et vitesse ;
 - `BoxCollider` facultatif : boîte locale, centre et mode déclencheur.
 
-Le document `kraft-project` version 1 est lu et écrit avec le même schéma JSON que Kraft Studio Android. Le test de compatibilité charge un fichier de fixture conforme à la sortie Kotlin, y compris les couleurs `#AARRGGBB`, les primitives, `Spin` et un composant inconnu. Les composants inconnus sont ignorés à la lecture et ne sont pas conservés lorsqu'un projet est réécrit.
+Le document est lu et écrit avec le même schéma JSON que Kraft Studio Android (corpus de
+fixtures partagé, décision D9). Le test de compatibilité charge un fichier de fixture
+conforme à la sortie Kotlin **v1**, y compris les couleurs `#AARRGGBB`, les primitives,
+`Spin` et un composant inconnu — qui est désormais **conservé à la réécriture**.
 
 Les validations limitent une scène à 512 objets, contrôlent les ID alphanumériques sûrs, les noms UTF-8, les valeurs finies, l'échelle (0,01–100), `Spin` (±1440 degrés/s), les Rigidbody et les BoxCollider, ainsi que les doublons d'ID. Les fichiers de plus de 8 Mio sont refusés. La sauvegarde passe par un fichier temporaire et un recours par fichier de secours selon le système de fichiers.
 
@@ -30,6 +33,14 @@ Vérification effectuée dans cette tranche : GNU C++ 12.2, CMake 4.5.1, constru
 
 ## Limites à garder explicites
 
-Cette couche est un modèle de scène limité, pas encore un ECS généraliste ni un moteur de jeu. `MeshRenderer` référence uniquement des primitives procédurales; `Spin` est le seul comportement intégré. Il n'y a pas encore de hiérarchie, système de scripts, actions d'entrée, caméra de jeu, physique avancée, audio, animation, import/export d'assets ou compilation de jeu autonome. Le solveur AABB de première tranche est décrit séparément dans [`engine-physics.md`](engine-physics.md).
+Cette couche est un modèle de scène, pas encore un ECS généraliste. `MeshRenderer` référence
+des primitives procédurales **ou** un asset GLB du projet ; `Spin` est le seul comportement
+intégré. Il n'y a pas encore de hiérarchie parent/enfant, d'objets `Camera`/`Light`
+(Phase 3), d'actions d'entrée, de caméra de jeu, de physique avancée, d'audio, d'animation
+éditée, ni de compilation de jeu autonome (Phase 6). Le solveur AABB est décrit dans
+[`engine-physics.md`](engine-physics.md).
 
-L'éditeur Android continue de lire et modifier ses modèles Kotlin et de rendre avec Filament Kotlin. Un pont JNI a maintenant été ajouté au mode Play pour transmettre un instantané JSON v1 au runtime C++ et récupérer les positions physiques, mais ni la compilation Android ni le test sur téléphone n'ont été effectués. Il reste à valider cette liaison et à faire du modèle natif la source de vérité du runtime.
+Le mode Play transmet le document JSON (v1 ou v2) à la session native `engine/play` par
+JNI ; les mises à jour de transformées remontent **par ID d'objet**
+(`Object[]{ String[] ids, float[] }`), jamais par index de tableau. La compilation
+Android et les tests JVM vérifient cette liaison en CI.

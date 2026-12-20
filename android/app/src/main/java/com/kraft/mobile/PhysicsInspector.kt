@@ -114,6 +114,3 @@ internal fun PhysicsInspector(
         }, accent = hasBody || hasCollider)
     }
 }
-
-private fun Float.asText(): String =
-    if (this % 1f == 0f) toInt().toString() else String.format(java.util.Locale.US, "%.2f", this)

@@ -9,7 +9,9 @@ import java.io.FileOutputStream
 import java.util.UUID
 
 private const val PROJECT_FORMAT = "kraft-project"
-private const val PROJECT_VERSION = 1
+// Written version. v1 documents keep loading (migration in memory); saves emit v2.
+private const val PROJECT_VERSION = 2
+private const val PROJECT_VERSION_MIN = 1
 private const val MAX_MODEL_ASSET_BYTES = 128 * 1024 * 1024
 private const val MAX_PROJECT_BYTES = 8 * 1024 * 1024
 private const val MAX_SCRIPT_SOURCE_BYTES = 64 * 1024
@@ -59,6 +61,8 @@ data class SceneObject(
     var metallicFactor: Float = 0f,
     var roughnessFactor: Float = 0.68f,
     var scriptSource: String? = null,
+    /** Components from other/newer editors, kept as raw JSON across load/save. */
+    val extraComponents: List<String> = emptyList(),
 )
 
 data class KraftProject(
@@ -122,6 +126,7 @@ data class KraftProject(
                         .put("source", source),
                 )
             }
+            obj.extraComponents.forEach { raw -> components.put(JSONObject(raw)) }
             rows.put(
                 JSONObject()
                     .put("id", obj.id)
@@ -162,7 +167,9 @@ data class KraftProject(
         fun fromJson(root: JSONObject): KraftProject {
             require(root.optString("format") == PROJECT_FORMAT) { "Ce fichier n'est pas un projet Kraft." }
             val version = root.optInt("version", -1)
-            require(version == PROJECT_VERSION) { "Version de projet non prise en charge : $version" }
+            require(version in PROJECT_VERSION_MIN..PROJECT_VERSION) {
+                "Version de projet non prise en charge : $version"
+            }
 
             val project = KraftProject(
                 id = root.optString("projectId").ifBlank { UUID.randomUUID().toString() },
@@ -187,6 +194,7 @@ data class KraftProject(
                 var boxCollider: BoxCollider? = null
                 var modelAsset: String? = null
                 var scriptSource: String? = null
+                val extraComponents = mutableListOf<String>()
                 val components = row.optJSONArray("components") ?: JSONArray()
                 for (componentIndex in 0 until components.length()) {
                     val component = components.getJSONObject(componentIndex)
@@ -232,6 +240,7 @@ data class KraftProject(
                             }
                             scriptSource = source
                         }
+                        else -> extraComponents += component.toString()
                     }
                 }
                 require(position.isFinite() && rotation.isFinite() && scale.isFinite() && spin.isFinite()) {
@@ -271,6 +280,7 @@ data class KraftProject(
                     metallicFactor = metallic,
                     roughnessFactor = roughness,
                     scriptSource = scriptSource,
+                    extraComponents = extraComponents.toList(),
                 )
             }
             return project
@@ -331,9 +341,28 @@ object ProjectStore {
 
     fun loadMostRecent(context: Context): KraftProject? = list(context).firstOrNull()?.let { load(context, it.id) }
 
+    /**
+     * Loads a project, falling back to the last-known-good copies when the main
+     * file is missing or unreadable: `<id>.backup` (left by an interrupted
+     * atomic replace) then `<id>.tmp` (a completed write whose rename never
+     * happened). This is the crash-recovery path: a power loss mid-save must
+     * never lose the previous valid state.
+     */
     fun load(context: Context, id: String): KraftProject? = runCatching {
-        val source = file(context, id)
-        if (!source.isFile) return null
+        require(SAFE_ID.matches(id)) { "L'identifiant du projet est invalide." }
+        val folder = directory(context)
+        val candidates = listOf(
+            file(context, id),
+            File(folder, "$id.backup"),
+            File(folder, "$id.tmp"),
+        )
+        // First candidate that both exists AND parses wins: a corrupt primary
+        // (crash mid-write) must fall back to the backup instead of failing.
+        val source = candidates.firstOrNull { candidate ->
+            candidate.isFile && runCatching {
+                KraftProject.fromJson(JSONObject(candidate.readText(Charsets.UTF_8)))
+            }.isSuccess
+        } ?: return null
         val project = KraftProject.fromJson(JSONObject(source.readText(Charsets.UTF_8)))
         var totalAssetBytes = 0L
         project.objects.mapNotNull { it.modelAsset }.distinct().forEach { assetName ->
@@ -362,7 +391,12 @@ object ProjectStore {
             .sortedByDescending { it.modifiedAt }
     }
 
-    fun save(context: Context, project: KraftProject) {
+    /**
+     * Validation + serialization snapshot, executed on the CALLER thread (the
+     * UI thread for autosave). The result is immutable enough to hand to a
+     * background writer: JSON text plus references to the asset byte arrays.
+     */
+    fun snapshot(project: KraftProject): ProjectSnapshot {
         require(SAFE_ID.matches(project.id)) { "L'identifiant du projet est invalide." }
         require(project.name.isNotBlank() && project.name.length <= 48) { "Le nom du projet doit contenir de 1 à 48 caractères." }
         require(project.objects.size <= 512) { "La scène dépasse la limite de 512 objets." }
@@ -401,26 +435,47 @@ object ProjectStore {
         var totalAssetBytes = 0L
         referencedAssets.forEach { assetName ->
             val bytes = project.assets[assetName]
-                ?: assetFile(context, project.id, assetName).takeIf { it.isFile }?.readBytes()
+            if (bytes != null) {
+                require(bytes.isNotEmpty() && bytes.size <= MAX_MODEL_ASSET_BYTES) {
+                    "Le modèle 3D $assetName est vide ou dépasse 128 Mio."
+                }
+                totalAssetBytes += bytes.size
+            }
+        }
+        require(totalAssetBytes <= 256L * 1024 * 1024) { "Les modèles 3D du projet dépassent 256 Mio au total." }
+        return ProjectSnapshot(
+            id = project.id,
+            json = String(projectJsonBytes, Charsets.UTF_8),
+            assets = referencedAssets.mapNotNull { name -> project.assets[name]?.let { name to it } }.toMap(),
+            referencedAssets = referencedAssets,
+        )
+    }
+
+    /** Serialized write of a snapshot: assets first, then the document (atomic). Any thread. */
+    fun write(context: Context, snapshot: ProjectSnapshot) {
+        val folder = directory(context)
+        var totalAssetBytes = 0L
+        snapshot.referencedAssets.forEach { assetName ->
+            val bytes = snapshot.assets[assetName]
+                ?: assetFile(context, snapshot.id, assetName).takeIf { it.isFile }?.readBytes()
                 ?: error("Le fichier du modèle 3D $assetName est manquant.")
             require(bytes.isNotEmpty() && bytes.size <= MAX_MODEL_ASSET_BYTES) {
                 "Le modèle 3D $assetName est vide ou dépasse 128 Mio."
             }
             totalAssetBytes += bytes.size
             require(totalAssetBytes <= 256L * 1024 * 1024) { "Les modèles 3D du projet dépassent 256 Mio au total." }
-            writeAssetAtomically(assetFile(context, project.id, assetName), bytes)
+            writeAssetAtomically(assetFile(context, snapshot.id, assetName), bytes)
         }
-
-        val folder = directory(context)
         check(folder.mkdirs() || folder.isDirectory) { "Impossible de créer le dossier des projets." }
-        val destination = file(context, project.id)
-        val temporary = File(folder, "${project.id}.tmp")
+        val projectJsonBytes = snapshot.json.toByteArray(Charsets.UTF_8)
+        val destination = file(context, snapshot.id)
+        val temporary = File(folder, "${snapshot.id}.tmp")
         FileOutputStream(temporary).use { stream ->
             stream.write(projectJsonBytes)
             stream.fd.sync()
         }
         if (!temporary.renameTo(destination)) {
-            val backup = File(folder, "${project.id}.backup")
+            val backup = File(folder, "${snapshot.id}.backup")
             if (backup.exists()) backup.delete()
             val hadPrevious = destination.exists()
             if (hadPrevious && !destination.renameTo(backup)) {
@@ -435,4 +490,17 @@ object ProjectStore {
             backup.delete()
         }
     }
+
+    /** Convenience: snapshot on the caller thread, then write synchronously. */
+    fun save(context: Context, project: KraftProject) {
+        write(context, snapshot(project))
+    }
 }
+
+/** Immutable result of [ProjectStore.snapshot], safe to write from a background thread. */
+data class ProjectSnapshot internal constructor(
+    internal val id: String,
+    internal val json: String,
+    internal val assets: Map<String, ByteArray>,
+    internal val referencedAssets: List<String>,
+)

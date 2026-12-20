@@ -1,42 +1,20 @@
 #include <jni.h>
 
-#include <kraft/physics/world.h>
-#include <kraft/scene/scene.h>
-#include <kraft/scripting/runtime.h>
+#include <kraft/play/session.h>
 
-#include <algorithm>
 #include <cstdint>
-#include <exception>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace {
 
-inline constexpr std::size_t kMaxDiagnosticBytes = 8u * 1024u;
 inline constexpr std::size_t kTransformFloatsPerObject = 9;
 
+// PlaySession is intentionally non-movable (it owns a ScriptRuntime bound to
+// its scene), so the session stays behind a unique_ptr for its whole lifetime.
 struct RuntimeSession {
-    kraft::scene::Project project;
-    kraft::physics::PhysicsWorld physics;
-    kraft::scripting::ScriptRuntime scripts;
-    std::string scriptDiagnostics;
-
-    explicit RuntimeSession(kraft::scene::Project value)
-        : project(std::move(value)), scripts(project.scene) {}
-
-    void appendScriptErrors(const std::vector<kraft::scripting::ScriptError>& errors) {
-        for (const auto& error : errors) {
-            if (scriptDiagnostics.size() >= kMaxDiagnosticBytes) return;
-            std::string message = error.objectId.empty() ? "Lua" : error.objectId;
-            message += ": ";
-            message += error.message;
-            message.push_back('\n');
-            const auto remaining = kMaxDiagnosticBytes - scriptDiagnostics.size();
-            scriptDiagnostics.append(message.data(), std::min(message.size(), remaining));
-        }
-    }
+    std::unique_ptr<kraft::play::PlaySession> session;
 };
 
 RuntimeSession* fromHandle(jlong handle) {
@@ -46,6 +24,71 @@ RuntimeSession* fromHandle(jlong handle) {
 void throwIllegalArgument(JNIEnv* env, const std::string& message) {
     jclass exceptionClass = env->FindClass("java/lang/IllegalArgumentException");
     if (exceptionClass != nullptr) env->ThrowNew(exceptionClass, message.c_str());
+}
+
+// Builds Object[] { String[] ids, float[] packed } where packed holds 9 floats
+// (position, rotationDegrees, scale) per id, at the same index. Transforms are
+// addressed by scene object ID — never by document array position.
+jobjectArray buildTransformResult(JNIEnv* env,
+                                  const std::vector<kraft::play::TransformUpdate>& updates) {
+    jclass objectClass = env->FindClass("java/lang/Object");
+    if (objectClass == nullptr) return nullptr;
+    jobjectArray result = env->NewObjectArray(2, objectClass, nullptr);
+    if (result == nullptr) return nullptr;
+
+    jclass stringClass = env->FindClass("java/lang/String");
+    if (stringClass == nullptr) return nullptr;
+    jobjectArray ids = env->NewObjectArray(static_cast<jsize>(updates.size()), stringClass, nullptr);
+    if (ids == nullptr) return nullptr;
+
+    std::vector<jfloat> packed;
+    packed.reserve(updates.size() * kTransformFloatsPerObject);
+    for (jsize index = 0; index < static_cast<jsize>(updates.size()); ++index) {
+        const auto& update = updates[static_cast<std::size_t>(index)];
+        jstring id = env->NewStringUTF(update.id.c_str());
+        if (id == nullptr) return nullptr;
+        env->SetObjectArrayElement(ids, index, id);
+        env->DeleteLocalRef(id);
+        packed.push_back(update.position.x);
+        packed.push_back(update.position.y);
+        packed.push_back(update.position.z);
+        packed.push_back(update.rotationDegrees.x);
+        packed.push_back(update.rotationDegrees.y);
+        packed.push_back(update.rotationDegrees.z);
+        packed.push_back(update.scale.x);
+        packed.push_back(update.scale.y);
+        packed.push_back(update.scale.z);
+    }
+
+    jfloatArray values = env->NewFloatArray(static_cast<jsize>(packed.size()));
+    if (values == nullptr) return nullptr;
+    if (!packed.empty()) {
+        env->SetFloatArrayRegion(values, 0, static_cast<jsize>(packed.size()), packed.data());
+    }
+
+    env->SetObjectArrayElement(result, 0, ids);
+    env->SetObjectArrayElement(result, 1, values);
+    env->DeleteLocalRef(ids);
+    env->DeleteLocalRef(values);
+    return result;
+}
+
+// Flattens script diagnostics to the UTF-8 payload consumed by Kotlin.
+jbyteArray diagnosticsToBytes(JNIEnv* env, const std::vector<kraft::scripting::ScriptError>& errors) {
+    std::string payload;
+    for (const auto& error : errors) {
+        std::string line = error.objectId.empty() ? "Lua" : error.objectId;
+        line += ": ";
+        line += error.message;
+        line.push_back('\n');
+        payload += line;
+    }
+    jbyteArray output = env->NewByteArray(static_cast<jsize>(payload.size()));
+    if (output != nullptr && !payload.empty()) {
+        env->SetByteArrayRegion(output, 0, static_cast<jsize>(payload.size()),
+                                reinterpret_cast<const jbyte*>(payload.data()));
+    }
+    return output;
 }
 
 }  // namespace
@@ -69,17 +112,14 @@ Java_com_kraft_mobile_editor_NativeSceneRuntime_create(JNIEnv* env, jclass, jbyt
                                     reinterpret_cast<jbyte*>(document.data()));
             if (env->ExceptionCheck()) return 0;
         }
-        kraft::scene::Project project;
         std::string error;
-        if (!kraft::scene::Project::fromJson(document, project, &error)) {
+        auto playSession = kraft::play::PlaySession::create(document, &error);
+        if (playSession == nullptr) {
             throwIllegalArgument(env, error.empty() ? "Le document projet est invalide." : error);
             return 0;
         }
-
-        auto session = std::make_unique<RuntimeSession>(std::move(project));
-        std::vector<kraft::scripting::ScriptError> scriptErrors;
-        static_cast<void>(session->scripts.start(&scriptErrors));
-        session->appendScriptErrors(scriptErrors);
+        auto session = std::make_unique<RuntimeSession>();
+        session->session = std::move(playSession);
         auto* handle = session.release();
         return static_cast<jlong>(reinterpret_cast<std::uintptr_t>(handle));
     } catch (const std::exception& error) {
@@ -88,37 +128,19 @@ Java_com_kraft_mobile_editor_NativeSceneRuntime_create(JNIEnv* env, jclass, jbyt
     }
 }
 
-extern "C" JNIEXPORT jfloatArray JNICALL
+extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_kraft_mobile_editor_NativeSceneRuntime_step(JNIEnv* env, jclass, jlong handle,
-                                                       jfloat deltaSeconds) {
+                                                      jfloat deltaSeconds) {
     RuntimeSession* session = fromHandle(handle);
-    if (session == nullptr) return env->NewFloatArray(0);
+    if (session == nullptr) return env->NewObjectArray(0, env->FindClass("java/lang/Object"), nullptr);
 
     try {
-        std::vector<kraft::scripting::ScriptError> scriptErrors;
-        static_cast<void>(session->scripts.update(static_cast<double>(deltaSeconds), &scriptErrors));
-        session->appendScriptErrors(scriptErrors);
-        static_cast<void>(session->physics.step(session->project.scene, deltaSeconds));
-
-        const auto& objects = session->project.scene.objects();
-        std::vector<jfloat> transforms;
-        transforms.reserve(objects.size() * kTransformFloatsPerObject);
-        for (const auto& object : objects) {
-            transforms.push_back(object.transform.position.x);
-            transforms.push_back(object.transform.position.y);
-            transforms.push_back(object.transform.position.z);
-            transforms.push_back(object.transform.rotationDegrees.x);
-            transforms.push_back(object.transform.rotationDegrees.y);
-            transforms.push_back(object.transform.rotationDegrees.z);
-            transforms.push_back(object.transform.scale.x);
-            transforms.push_back(object.transform.scale.y);
-            transforms.push_back(object.transform.scale.z);
+        const auto updates = session->session->step(static_cast<double>(deltaSeconds));
+        jobjectArray result = buildTransformResult(env, updates);
+        if (result == nullptr && !env->ExceptionCheck()) {
+            throwIllegalArgument(env, "Mémoire insuffisante pour les transformations.");
         }
-        jfloatArray output = env->NewFloatArray(static_cast<jsize>(transforms.size()));
-        if (output != nullptr && !transforms.empty()) {
-            env->SetFloatArrayRegion(output, 0, static_cast<jsize>(transforms.size()), transforms.data());
-        }
-        return output;
+        return result;
     } catch (const std::exception& error) {
         throwIllegalArgument(env, error.what());
         return nullptr;
@@ -129,14 +151,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_kraft_mobile_editor_NativeSceneRuntime_consumeScriptErrors(JNIEnv* env, jclass, jlong handle) {
     RuntimeSession* session = fromHandle(handle);
     if (session == nullptr) return env->NewByteArray(0);
-
-    const std::string diagnostics = std::exchange(session->scriptDiagnostics, std::string{});
-    jbyteArray output = env->NewByteArray(static_cast<jsize>(diagnostics.size()));
-    if (output != nullptr && !diagnostics.empty()) {
-        env->SetByteArrayRegion(output, 0, static_cast<jsize>(diagnostics.size()),
-                                reinterpret_cast<const jbyte*>(diagnostics.data()));
-    }
-    return output;
+    return diagnosticsToBytes(env, session->session->takeScriptErrors());
 }
 
 extern "C" JNIEXPORT void JNICALL

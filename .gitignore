@@ -4,6 +4,7 @@ third_party/*
 
 # Artefacts de build
 build/
+build-*/
 cmake-build-*/
 .gradle/
 **/.gradle/
@@ -15,6 +16,7 @@ third_party/*-install/
 
 # Outillage local non portable (wrappers compilateur, stubs) — recréé par les scripts
 .tools/
+.venv/
 
 # Captures générées (CI + local)
 /hello_cube.png

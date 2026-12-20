@@ -14,9 +14,10 @@ set(KRAFT_LUA_SOURCE_DIR "${KRAFT_REPO_ROOT}/third_party/lua" CACHE PATH
 add_subdirectory("${KRAFT_REPO_ROOT}/engine/scene" "${CMAKE_CURRENT_BINARY_DIR}/kraft-scene")
 add_subdirectory("${KRAFT_REPO_ROOT}/engine/physics" "${CMAKE_CURRENT_BINARY_DIR}/kraft-physics")
 add_subdirectory("${KRAFT_REPO_ROOT}/engine/scripting" "${CMAKE_CURRENT_BINARY_DIR}/kraft-scripting")
+add_subdirectory("${KRAFT_REPO_ROOT}/engine/play" "${CMAKE_CURRENT_BINARY_DIR}/kraft-play")
 
 add_library(kraft_runtime SHARED
     NativeSceneRuntime.cpp
 )
 target_compile_features(kraft_runtime PRIVATE cxx_std_20)
-target_link_libraries(kraft_runtime PRIVATE kraft::physics kraft::scripting)
+target_link_libraries(kraft_runtime PRIVATE kraft::play)
