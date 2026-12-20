@@ -108,27 +108,47 @@ class ProjectAutosaverTest {
 
     @Test
     fun continuousEditsStillHitDiskWithinMaxDelay() {
-        val saver = newAutosaver(debounceMillis = 800L, maxDelayMillis = 5_000L)
+        // Robolectric advances the virtual scheduler, not System.currentTimeMillis:
+        // inject a fake clock that advances in lockstep with idleFor so the
+        // max-delay computation sees the same timeline as the Handler.
+        var fakeNow = 0L
+        val saver = ProjectAutosaver(
+            context = context,
+            debounceMillis = 800L,
+            maxDelayMillis = 5_000L,
+            now = { fakeNow },
+            onStatus = { statuses.add(it) },
+        ).also { autosaver = it }
         val project = KraftProject.empty("Continu")
         val file = documentFile(project)
 
         saver.noteChange(project)
-        var saved = false
+        var savedAt: Long? = null
         // A change every 500 ms would postpone a pure debounce forever; the
         // max-delay bound must force a write around the first change + 5 s.
-        for (iteration in 0 until 20) {
+        for (iteration in 0 until 30) {
+            fakeNow += 500
             mainIdleFor(Duration.ofMillis(500))
+            // Real time for the IO thread to land the write; the virtual clock
+            // stays put so pending Handler tasks are not fired early.
+            val deadline = System.currentTimeMillis() + 250
+            while (System.currentTimeMillis() < deadline && !file.exists()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
             if (file.exists()) {
-                saved = true
+                savedAt = fakeNow
                 break
             }
             saver.noteChange(project)
         }
-        assertTrue("une écriture doit avoir lieu malgré l'édition continue", saved)
-        awaitMainThread { file.exists() }
-        assertTrue(file.exists())
-        // The indicator may already be PENDING again (the loop kept editing);
-        // the guarantee tested here is the forced write itself.
+        assertNotNull("une écriture doit avoir lieu malgré l'édition continue", savedAt)
+        assertTrue(
+            "écriture forcée dans la borne max-delay (détectée à t=$savedAt ms)",
+            (savedAt ?: Long.MAX_VALUE) <= 7_000L,
+        )
+        // L'indicateur peut déjà être repassé en PENDING (l'édition continue
+        // a repris) : la garantie testée ici est l'écriture elle-même.
         assertTrue(
             saver.status.phase == AutosavePhase.IDLE || saver.status.phase == AutosavePhase.PENDING,
         )
