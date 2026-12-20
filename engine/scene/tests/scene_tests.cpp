@@ -79,6 +79,14 @@ void testValidation() {
     invalidCollider.boxCollider = BoxCollider{{1.0f, -1.0f, 1.0f}, {}, false};
     CHECK(!scene.addObject(std::move(invalidCollider), &error));
 
+    auto invalidScript = cube("oversized-script");
+    invalidScript.script = ScriptBehavior{std::string(kMaxScriptSourceBytes + 1, 'a')};
+    CHECK(!scene.addObject(std::move(invalidScript), &error));
+
+    auto nulScript = cube("nul-script");
+    nulScript.script = ScriptBehavior{std::string("x\0y", 3)};
+    CHECK(!scene.addObject(std::move(nulScript), &error));
+
     auto valid = cube("valid");
     valid.name = "Sphère du joueur";
     CHECK(scene.addObject(std::move(valid), &error));
@@ -104,6 +112,7 @@ void testAndroidProjectFixture(const std::filesystem::path& directory) {
           {"type": "Spin", "degreesPerSecond": 42.5},
           {"type": "RigidBody", "mass": 2.5, "useGravity": true, "isKinematic": false, "velocity": [1.0, 0.0, -1.0]},
           {"type": "BoxCollider", "size": [1.0, 1.0, 1.0], "center": [0.0, 0.0, 0.0], "isTrigger": false},
+          {"type": "Script", "language": "lua", "source": "function on_update(dt) kraft.translate(dt, 0, 0) end"},
           {"type": "FutureComponent", "enabled": true}
         ]}
       ]}
@@ -135,6 +144,8 @@ void testAndroidProjectFixture(const std::filesystem::path& directory) {
     CHECK(std::abs(sphere->rigidBody->velocity.x - 1.0f) < 0.0001f);
     CHECK(sphere->boxCollider.has_value());
     CHECK(std::abs(sphere->boxCollider->size.x - 1.0f) < 0.0001f);
+    CHECK(sphere->script.has_value());
+    CHECK(sphere->script->source == "function on_update(dt) kraft.translate(dt, 0, 0) end");
 
     std::ifstream fixtureInput(file);
     std::ostringstream fixtureJson;
@@ -151,6 +162,7 @@ void testProjectRoundTripAndAtomicReplacement(const std::filesystem::path& direc
     auto player = cube();
     player.rigidBody = RigidBody{2.5f, true, false, {0.0f, 1.25f, -0.5f}};
     player.boxCollider = BoxCollider{{0.8f, 1.6f, 0.8f}, {0.0f, 0.1f, 0.0f}, false};
+    player.script = ScriptBehavior{"function on_update(dt) kraft.rotate(0, 90 * dt, 0) end"};
     CHECK(project.scene.addObject(std::move(player)));
 
     const auto file = directory / "roundtrip.kraft.json";
@@ -175,6 +187,8 @@ void testProjectRoundTripAndAtomicReplacement(const std::filesystem::path& direc
     CHECK(loadedCube->boxCollider.has_value());
     CHECK(std::abs(loadedCube->boxCollider->size.y - 1.6f) < 0.0001f);
     CHECK(std::abs(loadedCube->boxCollider->center.y - 0.1f) < 0.0001f);
+    CHECK(loadedCube->script.has_value());
+    CHECK(loadedCube->script->source == "function on_update(dt) kraft.rotate(0, 90 * dt, 0) end");
 
     loaded.name = "Version mise à jour";
     CHECK(loaded.save(file, &error));
@@ -218,6 +232,24 @@ void testStarterScene() {
     CHECK(project.scene.objects()[1].spin.has_value());
 }
 
+void testEmptyScriptComponentPersists(const std::filesystem::path& directory) {
+    using namespace kraft::scene;
+    Project project = Project::empty("Script vierge");
+    auto object = cube("empty-script");
+    object.script = ScriptBehavior{};
+    CHECK(project.scene.addObject(std::move(object)));
+
+    const auto file = directory / "empty-script.kraft.json";
+    std::string error;
+    CHECK(project.save(file, &error));
+    Project loaded;
+    CHECK(Project::load(file, loaded, &error));
+    const auto* result = loaded.scene.find("empty-script");
+    CHECK(result != nullptr);
+    CHECK(result->script.has_value());
+    CHECK(result->script->source.empty());
+}
+
 }  // namespace
 
 int main() {
@@ -233,6 +265,7 @@ int main() {
         testProjectRoundTripAndAtomicReplacement(directory);
         testInvalidFilesLeaveOutputUntouched(directory);
         testStarterScene();
+        testEmptyScriptComponentPersists(directory);
 
         std::filesystem::remove_all(directory, error);
         std::cout << "All Kraft scene tests passed.\n";

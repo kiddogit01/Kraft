@@ -26,7 +26,7 @@ struct CollisionEvent {
     bool isTrigger = false;
 };
 
-// Deterministic, fixed-feature AABB physics for the current prototype runtime.
+// Deterministic, fixed-feature AABB physics for the current mobile runtime.
 // Rotated collider bounds, joints, continuous collision detection and sleeping are not included.
 class PhysicsWorld {
 public:

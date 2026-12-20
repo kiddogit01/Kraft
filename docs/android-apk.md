@@ -1,34 +1,10 @@
-# Kraft Studio Android — APK de l'éditeur en cours
+# Kraft Studio Android — construire et récupérer l'APK
 
-Le module [`android/`](../android) construit une application **d'édition de scènes 3D** arm64-v8a pour Android 7.0+ (minSdk 24), dont OnePlus 12R. La version de travail est `0.2.0`; le build debug s'installe manuellement, mais n'est pas destiné au Play Store.
+Le module [`android/`](../android) produit une application d'édition de scènes 3D pour Android 7.0+ (`arm64-v8a`, `minSdk 24`). Version actuelle : `0.3.0`; l'APK debug s'installe manuellement et n'est pas signée pour Google Play.
 
-## Ce que l'éditeur sait faire dans cette tranche
+## Construire localement
 
-- créer un projet vide ou un projet exemple et rouvrir les projets sauvegardés localement ;
-- ajouter des cubes, plans et sphères, puis les sélectionner, dupliquer ou supprimer ;
-- régler nom, couleur, position, rotation et échelle dans l'inspecteur ;
-- ajouter un comportement `Spin` (rotation automatique) et le voir fonctionner dans l'aperçu Play ;
-- ajouter/configurer `RigidBody` et `BoxCollider`; le mode Play contient maintenant une liaison JNI vers le solveur C++ (APK et fonctionnement sur appareil non vérifiés) ;
-- sauvegarder le projet dans le stockage privé de l'application, au format JSON versionné `kraft-project` v1 ;
-- construire la scène glTF binaire à partir du document de scène et la rendre avec Filament Android 1.75.1.
-
-Le viewport peut orbiter et zoomer. Les projets ne sont pas encore exportables/partageables en dehors du stockage privé de l'application.
-
-## Ce qui manque encore pour un véritable moteur/éditeur généraliste
-
-Cette version **n'est pas Unity/Godot et ne permet pas encore de livrer un jeu complet**. Il manque notamment :
-
-- validation de la liaison JNI ajoutée entre le mode Play Kotlin et les modules C++ (ni compilation APK ni essai sur appareil effectués) ;
-- contrôles joueur, événements et système de scripts/comportements extensibles ;
-- physique avancée (rotations des colliders, friction, contraintes/joints, CCD), audio, animations, caméra de jeu et gestion de ressources ;
-- import d'assets, gestion de fichiers de projet portable, undo/redo et outils de sélection/gizmos ;
-- compilation/export d'un jeu autonome en APK/AAB, signatures de publication et pipeline de ressources.
-
-`Spin` et la physique Rigidbody/BoxCollider sont prévus dans le code du mode Play, mais la liaison JNI n'a pas été vérifiée sur Android. Aucun résultat ne confirme encore que cette APK simule la physique; les entrées et règles de jeu ne sont pas implémentées.
-
-## Construire l'APK de l'éditeur
-
-Prérequis : JDK 17, Android SDK Platform 35, NDK 27.2.12479018, CMake 3.22.1, AGP 8.6.1 et Gradle 8.8.
+Prérequis : JDK 17, Android SDK Platform 35, NDK `27.2.12479018`, CMake `3.22.1`, Android Gradle Plugin `8.6.1` et Gradle `8.8`.
 
 ```bash
 # depuis la racine du dépôt
@@ -37,8 +13,14 @@ cd android
 gradle --no-daemon :app:assembleDebug
 ```
 
-Sortie locale : `android/app/build/outputs/apk/debug/app-debug.apk`. Le workflow GitHub Actions **Android APK** vérifie le nom de paquet `com.kraft.mobile` et l'ABI `arm64-v8a`, puis publie l'APK comme artefact `Kraft-Android-arm64-v0.2.0-debug` (rétention 30 jours). Un lancement manuel du workflow peut joindre le fichier à une release existante.
+APK produite : `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-## Vérifications et limites de validation
+## Récupérer l'APK de GitHub Actions
 
-Une CI verte prouve la compilation et le contrôle de paquet/ABI, pas le bon fonctionnement sur appareil. Aucun test physique de cette version de l'éditeur sur OnePlus 12R n'est déclaré tant qu'il n'a pas été installé et essayé par le porteur. La compilation ne prouve pas non plus qu'un jeu autonome peut être exporté : cette fonctionnalité n'existe pas encore.
+Le workflow **Android APK** s'exécute sur push vers `main` ou `arena/**`, sur pull request et via lancement manuel. Le job **Build Kraft Studio Android editor (arm64-v8a)** compile l'APK, contrôle le paquet `com.kraft.mobile`, l'ABI `arm64-v8a` et `libkraft_runtime.so`, puis dépose l'artefact `Kraft-Android-arm64-v0.3.0-debug` dans l'exécution du workflow.
+
+Le job distinct **Attach editor APK to GitHub Release** est volontairement ignoré pour les builds ordinaires. Il ne s'exécute que si le workflow est lancé manuellement en indiquant le tag d'une release GitHub existante. Un statut « This job was skipped » sur ce job n'indique donc pas que la compilation APK a été ignorée; vérifier le statut du job **Build Kraft Studio Android editor** et l'artefact de l'exécution.
+
+## Portée et validation
+
+Cette APK fournit l'éditeur Kraft Studio et son runtime mobile; elle ne génère pas encore un jeu autonome exportable. `setup_deps.sh --scene-only` récupère maintenant nlohmann/json et Lua 5.4.9, nécessaires au build C++/JNI. Le workflow et ses noms d'artefacts ont été configurés pour 0.3.0, mais aucun APK 0.3.0 n'a encore été vérifié dans cette révision : le dernier succès CI connu est le run `50621728651` pour l'ancienne version 0.2.0. Les tests CMake natifs ne remplacent pas un build Gradle/NDK ni un essai sur téléphone. L'import 3D prend actuellement en charge les fichiers GLB autonomes avec ressources intégrées; les autres limites sont listées dans [`android-editor.md`](android-editor.md).

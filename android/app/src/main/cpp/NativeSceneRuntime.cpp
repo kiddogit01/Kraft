@@ -2,20 +2,41 @@
 
 #include <kraft/physics/world.h>
 #include <kraft/scene/scene.h>
+#include <kraft/scripting/runtime.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace {
 
+inline constexpr std::size_t kMaxDiagnosticBytes = 8u * 1024u;
+inline constexpr std::size_t kTransformFloatsPerObject = 9;
+
 struct RuntimeSession {
     kraft::scene::Project project;
     kraft::physics::PhysicsWorld physics;
+    kraft::scripting::ScriptRuntime scripts;
+    std::string scriptDiagnostics;
 
-    explicit RuntimeSession(kraft::scene::Project value) : project(std::move(value)) {}
+    explicit RuntimeSession(kraft::scene::Project value)
+        : project(std::move(value)), scripts(project.scene) {}
+
+    void appendScriptErrors(const std::vector<kraft::scripting::ScriptError>& errors) {
+        for (const auto& error : errors) {
+            if (scriptDiagnostics.size() >= kMaxDiagnosticBytes) return;
+            std::string message = error.objectId.empty() ? "Lua" : error.objectId;
+            message += ": ";
+            message += error.message;
+            message.push_back('\n');
+            const auto remaining = kMaxDiagnosticBytes - scriptDiagnostics.size();
+            scriptDiagnostics.append(message.data(), std::min(message.size(), remaining));
+        }
+    }
 };
 
 RuntimeSession* fromHandle(jlong handle) {
@@ -54,8 +75,13 @@ Java_com_kraft_mobile_editor_NativeSceneRuntime_create(JNIEnv* env, jclass, jbyt
             throwIllegalArgument(env, error.empty() ? "Le document projet est invalide." : error);
             return 0;
         }
-        auto* session = new RuntimeSession(std::move(project));
-        return static_cast<jlong>(reinterpret_cast<std::uintptr_t>(session));
+
+        auto session = std::make_unique<RuntimeSession>(std::move(project));
+        std::vector<kraft::scripting::ScriptError> scriptErrors;
+        static_cast<void>(session->scripts.start(&scriptErrors));
+        session->appendScriptErrors(scriptErrors);
+        auto* handle = session.release();
+        return static_cast<jlong>(reinterpret_cast<std::uintptr_t>(handle));
     } catch (const std::exception& error) {
         throwIllegalArgument(env, error.what());
         return 0;
@@ -69,24 +95,48 @@ Java_com_kraft_mobile_editor_NativeSceneRuntime_step(JNIEnv* env, jclass, jlong 
     if (session == nullptr) return env->NewFloatArray(0);
 
     try {
+        std::vector<kraft::scripting::ScriptError> scriptErrors;
+        static_cast<void>(session->scripts.update(static_cast<double>(deltaSeconds), &scriptErrors));
+        session->appendScriptErrors(scriptErrors);
         static_cast<void>(session->physics.step(session->project.scene, deltaSeconds));
+
         const auto& objects = session->project.scene.objects();
-        std::vector<jfloat> positions;
-        positions.reserve(objects.size() * 3);
+        std::vector<jfloat> transforms;
+        transforms.reserve(objects.size() * kTransformFloatsPerObject);
         for (const auto& object : objects) {
-            positions.push_back(object.transform.position.x);
-            positions.push_back(object.transform.position.y);
-            positions.push_back(object.transform.position.z);
+            transforms.push_back(object.transform.position.x);
+            transforms.push_back(object.transform.position.y);
+            transforms.push_back(object.transform.position.z);
+            transforms.push_back(object.transform.rotationDegrees.x);
+            transforms.push_back(object.transform.rotationDegrees.y);
+            transforms.push_back(object.transform.rotationDegrees.z);
+            transforms.push_back(object.transform.scale.x);
+            transforms.push_back(object.transform.scale.y);
+            transforms.push_back(object.transform.scale.z);
         }
-        jfloatArray output = env->NewFloatArray(static_cast<jsize>(positions.size()));
-        if (output != nullptr && !positions.empty()) {
-            env->SetFloatArrayRegion(output, 0, static_cast<jsize>(positions.size()), positions.data());
+        jfloatArray output = env->NewFloatArray(static_cast<jsize>(transforms.size()));
+        if (output != nullptr && !transforms.empty()) {
+            env->SetFloatArrayRegion(output, 0, static_cast<jsize>(transforms.size()), transforms.data());
         }
         return output;
     } catch (const std::exception& error) {
         throwIllegalArgument(env, error.what());
         return nullptr;
     }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_kraft_mobile_editor_NativeSceneRuntime_consumeScriptErrors(JNIEnv* env, jclass, jlong handle) {
+    RuntimeSession* session = fromHandle(handle);
+    if (session == nullptr) return env->NewByteArray(0);
+
+    const std::string diagnostics = std::exchange(session->scriptDiagnostics, std::string{});
+    jbyteArray output = env->NewByteArray(static_cast<jsize>(diagnostics.size()));
+    if (output != nullptr && !diagnostics.empty()) {
+        env->SetByteArrayRegion(output, 0, static_cast<jsize>(diagnostics.size()),
+                                reinterpret_cast<const jbyte*>(diagnostics.data()));
+    }
+    return output;
 }
 
 extern "C" JNIEXPORT void JNICALL

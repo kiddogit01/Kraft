@@ -23,7 +23,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Récupérer la dépendance JSON du runtime natif
+      - name: Récupérer les dépendances JSON et Lua du runtime natif
         run: ./scripts/setup_deps.sh --scene-only
 
       - name: Set up Java 17
@@ -81,7 +81,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Kraft-Android-arm64-v0.2.0-debug
+          name: Kraft-Android-arm64-v0.3.0-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
@@ -97,14 +97,14 @@ jobs:
       - name: Download APK artifact
         uses: actions/download-artifact@v4
         with:
-          name: Kraft-Android-arm64-v0.2.0-debug
+          name: Kraft-Android-arm64-v0.3.0-debug
           path: dist
 
       - name: Attach APK to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mv dist/app-debug.apk dist/Kraft-Studio-v0.2.0-arm64-debug.apk
+          mv dist/app-debug.apk dist/Kraft-Studio-v0.3.0-arm64-debug.apk
           gh release upload "${{ github.event.inputs.release_tag }}" \
-            dist/Kraft-Studio-v0.2.0-arm64-debug.apk \
+            dist/Kraft-Studio-v0.3.0-arm64-debug.apk \
             --repo "$GITHUB_REPOSITORY" --clobber

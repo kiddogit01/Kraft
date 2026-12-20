@@ -12,6 +12,7 @@ namespace kraft::scene {
 
 inline constexpr std::uint32_t kProjectFormatVersion = 1;
 inline constexpr std::size_t kMaxSceneObjects = 512;
+inline constexpr std::size_t kMaxScriptSourceBytes = 64 * 1024;
 
 struct Vec3 {
     float x = 0.0f;
@@ -53,6 +54,10 @@ struct BoxCollider {
     bool isTrigger = false;
 };
 
+struct ScriptBehavior {
+    std::string source;
+};
+
 struct SceneObject {
     std::string id;
     std::string name;
@@ -61,6 +66,7 @@ struct SceneObject {
     std::optional<SpinBehavior> spin;
     std::optional<RigidBody> rigidBody;
     std::optional<BoxCollider> boxCollider;
+    std::optional<ScriptBehavior> script;
 };
 
 class Scene {

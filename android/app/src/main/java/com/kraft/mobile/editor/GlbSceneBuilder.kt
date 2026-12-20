@@ -17,6 +17,29 @@ object GlbSceneBuilder {
     private data class Range(val offset: Int, val length: Int)
     private data class Geometry(val positions: FloatArray, val normals: FloatArray, val indices: IntArray)
 
+    fun validateImportedGlb(bytes: ByteArray) {
+        require(bytes.size in 20..(128 * 1024 * 1024)) { "Le fichier GLB est vide ou dépasse 128 Mio." }
+        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        require(header.int == 0x46546C67) { "Le fichier sélectionné n'est pas un GLB valide." }
+        require(header.int == 2) { "Seuls les fichiers GLB glTF 2.0 sont pris en charge." }
+        require(header.int == bytes.size) { "La longueur déclarée dans le fichier GLB est incorrecte." }
+        val jsonLength = header.int
+        require(header.int == 0x4E4F534A && jsonLength > 0 && jsonLength <= bytes.size - 20) {
+            "Le bloc JSON du fichier GLB est invalide."
+        }
+        val jsonText = String(bytes, 20, jsonLength, Charsets.UTF_8).trimEnd { it.code <= 0x20 }
+        val json = JSONObject(jsonText)
+        require(json.optJSONObject("asset")?.optString("version") == "2.0") {
+            "Le fichier ne déclare pas glTF 2.0."
+        }
+        val buffers = json.optJSONArray("buffers") ?: JSONArray()
+        for (index in 0 until buffers.length()) {
+            require(!buffers.getJSONObject(index).has("uri")) {
+                "Le GLB dépend d'un fichier buffer externe. Réexporte le modèle en GLB autonome."
+            }
+        }
+    }
+
     fun build(project: KraftProject): ByteArray {
         val binary = ByteArrayOutputStream()
         val bufferViews = JSONArray()
@@ -26,7 +49,7 @@ object GlbSceneBuilder {
         val nodes = JSONArray()
         val sceneNodes = JSONArray()
 
-        project.objects.forEachIndexed { objectIndex, obj ->
+        project.objects.filter { it.modelAsset == null }.forEach { obj ->
             val geometry = geometry(obj.primitive)
             val positionRange = appendAligned(binary, floatBytes(geometry.positions))
             val normalRange = appendAligned(binary, floatBytes(geometry.normals))
@@ -83,8 +106,8 @@ object GlbSceneBuilder {
                         "pbrMetallicRoughness",
                         JSONObject()
                             .put("baseColorFactor", baseColor)
-                            .put("metallicFactor", if (obj.primitive == PrimitiveKind.SPHERE) 0.18 else 0.0)
-                            .put("roughnessFactor", 0.68),
+                            .put("metallicFactor", obj.metallicFactor.toDouble())
+                            .put("roughnessFactor", obj.roughnessFactor.toDouble()),
                     ),
             )
 
@@ -112,7 +135,7 @@ object GlbSceneBuilder {
                     .put("rotation", quaternion(obj.rotationDegrees))
                     .put("scale", vector(obj.scale)),
             )
-            sceneNodes.put(objectIndex)
+            sceneNodes.put(nodes.length() - 1)
         }
 
         while (binary.size() % 4 != 0) binary.write(0)

@@ -165,6 +165,12 @@ bool validateObject(const SceneObject& object, std::string* error) {
             return false;
         }
     }
+    if (object.script &&
+        (object.script->source.size() > kMaxScriptSourceBytes ||
+         object.script->source.find('\0') != std::string::npos)) {
+        setError(error, "Le script Lua dépasse 64 Kio ou contient un caractère nul.");
+        return false;
+    }
     return true;
 }
 
@@ -239,6 +245,13 @@ Json projectToJson(const Project& project) {
                 {"size", vectorToJson(object.boxCollider->size)},
                 {"center", vectorToJson(object.boxCollider->center)},
                 {"isTrigger", object.boxCollider->isTrigger},
+            });
+        }
+        if (object.script) {
+            components.push_back({
+                {"type", "Script"},
+                {"language", "lua"},
+                {"source", object.script->source},
             });
         }
         objects.push_back({
@@ -316,6 +329,15 @@ Project projectFromJson(const Json& root) {
                 }
                 collider.isTrigger = component.value("isTrigger", false);
                 object.boxCollider = collider;
+            } else if (type == "Script") {
+                const auto language = component.value("language", std::string{"lua"});
+                if (language != "lua") throw std::runtime_error("Seuls les scripts Lua sont pris en charge.");
+                ScriptBehavior script;
+                script.source = component.value("source", std::string{});
+                if (script.source.size() > kMaxScriptSourceBytes || script.source.find('\0') != std::string::npos) {
+                    throw std::runtime_error("Le script Lua dépasse 64 Kio ou contient un caractère nul.");
+                }
+                object.script = std::move(script);
             }
             // Unknown component types are ignored so older runtimes can still read newer projects.
         }
