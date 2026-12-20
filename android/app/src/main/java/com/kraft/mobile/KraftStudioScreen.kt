@@ -555,15 +555,18 @@ private fun ObjectInspector(
             Text("Couleur du rendu", color = StudioMuted, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterVertically).padding(start = 3.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CompactButton("Appliquer", onClick = {
-                onApply(
-                    obj.id,
-                    name,
-                    Vec3(px.toFloatOrNull() ?: obj.position.x, py.toFloatOrNull() ?: obj.position.y, pz.toFloatOrNull() ?: obj.position.z),
-                    Vec3(rx.toFloatOrNull() ?: obj.rotationDegrees.x, ry.toFloatOrNull() ?: obj.rotationDegrees.y, rz.toFloatOrNull() ?: obj.rotationDegrees.z),
-                    Vec3(sx.toFloatOrNull() ?: obj.scale.x, sy.toFloatOrNull() ?: obj.scale.y, sz.toFloatOrNull() ?: obj.scale.z),
-                    spin.toFloatOrNull() ?: obj.spinDegreesPerSecond,
-                ),
+            CompactButton(
+                "Appliquer",
+                onClick = {
+                    onApply(
+                        obj.id,
+                        name,
+                        Vec3(px.toFloatOrNull() ?: obj.position.x, py.toFloatOrNull() ?: obj.position.y, pz.toFloatOrNull() ?: obj.position.z),
+                        Vec3(rx.toFloatOrNull() ?: obj.rotationDegrees.x, ry.toFloatOrNull() ?: obj.rotationDegrees.y, rz.toFloatOrNull() ?: obj.rotationDegrees.z),
+                        Vec3(sx.toFloatOrNull() ?: obj.scale.x, sy.toFloatOrNull() ?: obj.scale.y, sz.toFloatOrNull() ?: obj.scale.z),
+                        spin.toFloatOrNull() ?: obj.spinDegreesPerSecond,
+                    )
+                },
                 accent = true,
             )
             CompactButton("Dupliquer", onClick = { onDuplicate(obj.id) })
