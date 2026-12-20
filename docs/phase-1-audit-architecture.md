@@ -147,7 +147,9 @@ règles du projet** ; ces fonctions sont simplement non implémentées :
    du JSON casse la correspondance sans erreur visible. Doit être remplacé par un
    couplage par **ID d'objet**.
 3. **Deux piles de rendu et deux versions de Filament** — C++ 1.82.0 (desktop, CI) vs
-   Kotlin 1.75.1 (Android). Double maintenance, skew de versions, `engine/render` mort
+   Kotlin 1.75.1 (Android). *(Résolu en Phase 2 : alignement à **1.75.1** des deux
+   côtés — seule version commune compatible de l'outilage AGP 8.6.1 ; voir
+   `render-consistency.md` §2 pour le chemin de montée.)* Double maintenance, skew de versions, `engine/render` mort
    côté mobile.
 4. **Pont ModelViewer + GLB régénéré intégralement** — chaque édition re-génère le GLB
    complet de la scène (`GlbSceneBuilder`) puis le recharge : O(scène) par frappe de

@@ -11,8 +11,8 @@ mkdir -p "$SRC"
 # name | url | sha256 | dest
 DEPS=(
   "filament
-https://codeload.github.com/google/filament/tar.gz/refs/tags/v1.82.0
-820ee29627ea4f196e0e9fe92c907bc8f8df7d556f5e5596e1219dc17a84da67
+https://codeload.github.com/google/filament/tar.gz/refs/tags/v1.75.1
+1201bf6e7f266ae68f2a6613bea8b7d8bd5e571c0abc19d4072846f7a265ddac
 $TP/filament"
   "sdl3
 https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.22

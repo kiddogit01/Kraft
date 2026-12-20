@@ -13,7 +13,7 @@
                  ├──────────────────────────────┬──────────────────────────────┐
                  ▼                              ▼                              ▼
         Éditeur Android                   Runtime d'export              Banc d'essai desktop
-        (Filament 1.82.0 Kotlin)          (Filament 1.82.0 C++,          (engine/render C++,
+        (Filament 1.75.1 Kotlin)          (Filament 1.75.1 C++,          (engine/render C++,
         FilamentSceneController           Phase 6)                      hello_cube, CI)
 ```
 
@@ -24,10 +24,21 @@ Règles :
    sérialisé. (Constat Phase 2 : le skybox actuel est une couleur codée en dur dans
    `FilamentSceneController` — ce sera migré dans le document projet dès l'étape
    lumières/caméras, Phase 3, pour respecter cette règle.)
-2. **Même version de Filament des deux côtés** : `1.82.0` (Maven Android) et le tag
-   `v1.82.0` (build desktop C++). Toute montée de version se fait **des deux côtés
-   dans la même livraison** — c'est la condition pour que le modèle d'éclairage, le
-   tonemapping et les shaders glTF coïncident.
+2. **Même version de Filament des deux côtés** : `1.75.1` (Maven Android) et le tag
+   `v1.75.1` (build desktop C++, sha256 épinglé dans `scripts/setup_deps.sh`).
+   Toute montée de version se fait **des deux côtés dans la même livraison** — c'est
+   la condition pour que le modèle d'éclairage, le tonemapping et les shaders glTF
+   coïncident.
+
+   **Pourquoi 1.75.1 (et non 1.82.0) — contrainte outillage Phase 2** : à partir du
+   tag `v1.76.0`, les AAR Filament sont publiés avec `minCompileSdk = 37` (AGP 9.x) ;
+   l'outilage du projet (AGP 8.6.1, Gradle 8.8, Kotlin 2.0.21) ne supporte pas
+   `compileSdk 37` et le refuse au `checkDebugAarMetadata` — vérifié en CI sur
+   1.82.0. La version `1.75.1` est construite avec exactement notre toolchain
+   (AGP 8.6.1, kotlin-stdlib 2.0.21) : c'est la dernière version commune supportée.
+   **Chemin de montée (Phase 3+)** : passer AGP ≥ 9.1.1 + Gradle 9 + Kotlin récent,
+   puis monter Android **et** desktop ensemble vers la dernière version stable —
+   jamais de skew.
 3. **Même workflow de matériaux** : metallic-roughness glTF 2.0. Les primitives de
    l'éditeur sont générées en glTF (`GlbSceneBuilder`) avec exactement les factors
    `metallicFactor`/`roughnessFactor` du document ; les modèles importés passent par

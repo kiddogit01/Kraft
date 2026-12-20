@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace 'com.kraft.mobile'
-    compileSdk 36
+    compileSdk 35
     ndkVersion '27.2.12479018'
 
     defaultConfig {
@@ -61,9 +61,9 @@ android {
 }
 
 dependencies {
-    implementation 'com.google.android.filament:filament-android:1.82.0'
-    implementation 'com.google.android.filament:gltfio-android:1.82.0'
-    implementation 'com.google.android.filament:filament-utils-android:1.82.0'
+    implementation 'com.google.android.filament:filament-android:1.75.1'
+    implementation 'com.google.android.filament:gltfio-android:1.75.1'
+    implementation 'com.google.android.filament:filament-utils-android:1.75.1'
 
     implementation platform('androidx.compose:compose-bom:2024.12.01')
     implementation 'androidx.activity:activity-compose:1.10.0'

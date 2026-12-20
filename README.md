@@ -60,7 +60,7 @@ Machine avec écran : `./scripts/build_filament.sh --desktop` puis lancez `hello
 
 ### Kraft Studio Android
 
-La version configurée `0.4.0` cible arm64 / Android 7.0+ et combine Jetpack Compose, **Filament Android 1.82.0 (aligné sur le renderer desktop 1.82.0)**, la physique et le scripting C++ via JNI. Toolchain : JDK 17, Android SDK 35, NDK 27.2.12479018, CMake 3.22.1, AGP 8.6.1 et **Gradle 8.8 via le wrapper du dépôt** :
+La version configurée `0.4.0` cible arm64 / Android 7.0+ et combine Jetpack Compose, **Filament 1.75.1 des deux côtés (Android Maven + renderer desktop C++, alignement documenté dans `docs/render-consistency.md`)**, la physique et le scripting C++ via JNI. Toolchain : JDK 17, Android SDK 35, NDK 27.2.12479018, CMake 3.22.1, AGP 8.6.1 et **Gradle 8.8 via le wrapper du dépôt** :
 
 ```bash
 ./scripts/setup_deps.sh --scene-only
