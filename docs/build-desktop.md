@@ -81,7 +81,7 @@ Notes sandbox : si `pkg-config` est absent, le script crée un **stub local** (`
 Tout ce qui suit a été **exécuté et observé** dans la sandbox (2 CPU, sans GPU ni affichage) :
 
 - [x] `./scripts/setup_deps.sh --scene-only` : nlohmann/json v3.11.3 téléchargé et sha256 vérifié.
-- [ ] `./scripts/build_filament.sh` : Filament v1.75.1 (ré-alignement Phase 2 ; validation = job CI desktop, cache invalidé par le changement de pin) — build initial documenté en v1.82.0 (**clang 22.1.8 via
+- [x] `./scripts/build_filament.sh` : Filament **v1.75.1** construit en CI (job « Linux — build + tests », run 50652965357) — ré-alignement Phase 2 (desktop = Android) ; build initial documenté en v1.82.0 (**clang 22.1.8 via
       `pip install ziglang`**, 1 504 cibles, mode Vulkan seul) et installé dans
       `third_party/filament-install/` (en-têtes, libs statiques, `matc`).
 - [x] `./scripts/build_vulkan_swiftshader.sh` : loader Vulkan + ICD

@@ -127,9 +127,10 @@ cibles tactiles, portrait/paysage déjà géré).
 | `50646490904` (push `fdacf28`) | Android APK | ✅ **vert** — tests JVM + `assembleDebug` + vérifications APK ; artefact `Kraft-Android-arm64-v0.4.0-debug` |
 | `50646497059` (PR #6) | Android APK | ✅ **vert** (idem) |
 | `50646490905` (push) | CI — job « scène sans Filament » | ✅ **vert** (scene+physics+scripting+play = 4/4) |
+| `50653839482` (push) / `50653844014` (PR #6) | Android APK | ✅ **verts** (tests JVM + APK + vérifications) |
+| `50652965357` (PR #6, `187ac50`) | **CI complète** : jobs desktop + scène | ✅ **vert** — build Filament 1.75.1 (cache reconstruit), moteur, **ctest complet dont `RenderOffscreen`**, captures Xvfb/headless, artefact `hello-cube-capture` |
 | `50646490905` (push) | CI — job « scène sans Filament » | ✅ vert (4/4) |
-| `50646490905` (push) | CI — job desktop (build Filament 1.75.1 + moteur + rendu logiciel) | build Filament ✓, moteur ✓, **ctest : 4/5** — échec `RenderOffscreen` (assert Filament 1.75.1 `VulkanPlatform.cpp:591` : le loader CI sans WSI n'annonce ni xcb ni xlib alors que Filament compilait les deux WSI) → **corrigé** en `build_filament.sh` (XCB=OFF, XLIB=ON : `FILAMENT_SUPPORTS_X11` reste vrai → GLX/Xvfb préservés) — re-run en cours |
-| Échecs intermédiaires assumés et corrigés | `checkDebugAarMetadata` (Filament 1.82.0 exigait compileSdk 37 → §4) ; `val` réaffecté dans les tests (§6) ; paquet `platforms;android-37` inexistant (nom réel `android-37.0`, abandonné avec §4) ; assert Vulkan ci-dessus | corrigés puis verts |
+| Échecs intermédiaires **réels**, corrigés puis verts | (1) `checkDebugAarMetadata` : Filament 1.82.0 exigeait compileSdk 37 → §4 ; (2) `val` réaffecté dans 2 tests → `copy(id=)` ; (3) paquet `platforms;android-37` inexistant (le vrai nom est `android-37.0`) ; (4) assert Filament 1.75.1 `VulkanPlatform.cpp:591` au 1er ctest desktop (loader CI sans WSI vs XCB+XLIB compilés) → `build_filament.sh` XCB=OFF/XLIB=ON (GLX/Xvfb préservés) ; (5) course réseau push/PR sur le téléchargement Robolectric → cache `~/.m2` + 3 tentatives backoff (les tests restent complets à chaque tentative) | tous corrigés, runs finaux verts |
 
 Artefact APK : **`Kraft-Android-arm64-v0.4.0-debug`** (versionCode 4 / 0.4.0), contenu
 vérifié en CI : `com.kraft.mobile`, `native-code: 'arm64-v8a'`,
