@@ -10,10 +10,13 @@ import java.util.UUID
 
 private const val PROJECT_FORMAT = "kraft-project"
 private const val PROJECT_VERSION = 1
+private const val MAX_MODEL_ASSET_BYTES = 128 * 1024 * 1024
+private const val MAX_PROJECT_BYTES = 8 * 1024 * 1024
+private const val MAX_SCRIPT_SOURCE_BYTES = 64 * 1024
 private val SAFE_ID = Regex("[A-Za-z0-9-]{1,64}")
+private val SAFE_MODEL_ASSET = Regex("[A-Za-z0-9-]{1,64}\\.glb")
 
-/** Versioned scene document. The editor persists Transform, MeshRenderer, Spin, RigidBody and BoxCollider;
- *  Play sends the physics components to native C++ through JNI (Android build still needs validation). */
+/** Versioned project document with scene components and project-local GLB source assets. */
 enum class PrimitiveKind(val wireName: String, val label: String) {
     CUBE("cube", "Cube"),
     PLANE("plane", "Plan"),
@@ -52,12 +55,18 @@ data class SceneObject(
     var spinDegreesPerSecond: Float = 0f,
     var rigidBody: RigidBody? = null,
     var boxCollider: BoxCollider? = null,
+    var modelAsset: String? = null,
+    var metallicFactor: Float = 0f,
+    var roughnessFactor: Float = 0.68f,
+    var scriptSource: String? = null,
 )
 
 data class KraftProject(
     val id: String = UUID.randomUUID().toString(),
     var name: String = "Mon jeu",
     val objects: MutableList<SceneObject> = mutableListOf(),
+    /** Embedded GLB bytes, materialized from the project asset directory when loaded. */
+    val assets: MutableMap<String, ByteArray> = mutableMapOf(),
 ) {
     fun toJson(): JSONObject {
         val rows = JSONArray()
@@ -74,7 +83,10 @@ data class KraftProject(
                 JSONObject()
                     .put("type", "MeshRenderer")
                     .put("primitive", obj.primitive.wireName)
-                    .put("colorArgb", String.format("#%08X", obj.color)),
+                    .put("colorArgb", String.format("#%08X", obj.color))
+                    .put("metallicFactor", obj.metallicFactor.toDouble())
+                    .put("roughnessFactor", obj.roughnessFactor.toDouble())
+                    .apply { obj.modelAsset?.let { put("modelAsset", it) } },
             )
             if (obj.spinDegreesPerSecond != 0f) {
                 components.put(
@@ -100,6 +112,14 @@ data class KraftProject(
                         .put("size", collider.size.toJson())
                         .put("center", collider.center.toJson())
                         .put("isTrigger", collider.isTrigger),
+                )
+            }
+            obj.scriptSource?.let { source ->
+                components.put(
+                    JSONObject()
+                        .put("type", "Script")
+                        .put("language", "lua")
+                        .put("source", source),
                 )
             }
             rows.put(
@@ -160,9 +180,13 @@ data class KraftProject(
                 var scale = Vec3(1f, 1f, 1f)
                 var primitive = PrimitiveKind.CUBE
                 var color = Color.rgb(232, 112, 48)
+                var metallic = 0f
+                var roughness = 0.68f
                 var spin = 0f
                 var rigidBody: RigidBody? = null
                 var boxCollider: BoxCollider? = null
+                var modelAsset: String? = null
+                var scriptSource: String? = null
                 val components = row.optJSONArray("components") ?: JSONArray()
                 for (componentIndex in 0 until components.length()) {
                     val component = components.getJSONObject(componentIndex)
@@ -177,6 +201,14 @@ data class KraftProject(
                             color = runCatching {
                                 Color.parseColor(component.optString("colorArgb", "#FFE87030"))
                             }.getOrDefault(Color.rgb(232, 112, 48))
+                            metallic = component.optDouble("metallicFactor", 0.0).toFloat()
+                            roughness = component.optDouble("roughnessFactor", 0.68).toFloat()
+                            modelAsset = component.optString("modelAsset").takeIf { it.isNotBlank() }
+                            modelAsset?.let { assetName ->
+                                require(SAFE_MODEL_ASSET.matches(assetName)) {
+                                    "La référence de modèle 3D de ${row.optString("name", index.toString())} est invalide."
+                                }
+                            }
                         }
                         "Spin" -> spin = component.optDouble("degreesPerSecond", 0.0).toFloat()
                         "RigidBody" -> rigidBody = RigidBody(
@@ -190,10 +222,23 @@ data class KraftProject(
                             center = component.optJSONArray("center").toVec3(Vec3()),
                             isTrigger = component.optBoolean("isTrigger", false),
                         )
+                        "Script" -> {
+                            require(component.optString("language", "lua") == "lua") {
+                                "Seuls les scripts Lua sont pris en charge."
+                            }
+                            val source = component.optString("source", "")
+                            require('\u0000' !in source && source.toByteArray(Charsets.UTF_8).size <= MAX_SCRIPT_SOURCE_BYTES) {
+                                "Le script Lua dépasse 64 Kio ou contient un caractère nul."
+                            }
+                            scriptSource = source
+                        }
                     }
                 }
                 require(position.isFinite() && rotation.isFinite() && scale.isFinite() && spin.isFinite()) {
                     "L'objet ${row.optString("name", index.toString())} contient une transformation invalide."
+                }
+                require(metallic.isFinite() && metallic in 0f..1f && roughness.isFinite() && roughness in 0f..1f) {
+                    "Le matériau PBR de ${row.optString("name", index.toString())} est invalide."
                 }
                 require(rigidBody == null || (
                     rigidBody.mass.isFinite() && rigidBody.mass > 0f && rigidBody.mass <= 1_000_000f && rigidBody.velocity.isFinite()
@@ -222,6 +267,10 @@ data class KraftProject(
                     spinDegreesPerSecond = spin.coerceIn(-1440f, 1440f),
                     rigidBody = rigidBody,
                     boxCollider = boxCollider,
+                    modelAsset = modelAsset,
+                    metallicFactor = metallic,
+                    roughnessFactor = roughness,
+                    scriptSource = scriptSource,
                 )
             }
             return project
@@ -243,6 +292,38 @@ data class ProjectSummary(val id: String, val name: String, val modifiedAt: Long
 /** Private app storage for named editable projects. Saves are written atomically. */
 object ProjectStore {
     private fun directory(context: Context): File = File(context.filesDir, "kraft-projects")
+    private fun assetDirectory(context: Context, projectId: String): File {
+        require(SAFE_ID.matches(projectId)) { "L'identifiant du projet est invalide." }
+        return File(File(context.filesDir, "kraft-project-assets"), projectId)
+    }
+    private fun assetFile(context: Context, projectId: String, assetName: String): File {
+        require(SAFE_MODEL_ASSET.matches(assetName)) { "Le nom de fichier du modèle 3D est invalide." }
+        return File(assetDirectory(context, projectId), assetName)
+    }
+    private fun writeAssetAtomically(destination: File, bytes: ByteArray) {
+        val folder = destination.parentFile ?: error("Le dossier du modèle 3D est invalide.")
+        check(folder.mkdirs() || folder.isDirectory) { "Impossible de créer le dossier des modèles 3D." }
+        val temporary = File(folder, "${destination.name}.tmp")
+        FileOutputStream(temporary).use { stream ->
+            stream.write(bytes)
+            stream.fd.sync()
+        }
+        if (!temporary.renameTo(destination)) {
+            val backup = File(folder, "${destination.name}.backup")
+            if (backup.exists()) backup.delete()
+            val hadPrevious = destination.exists()
+            if (hadPrevious && !destination.renameTo(backup)) {
+                temporary.delete()
+                error("Impossible de préserver le modèle 3D existant.")
+            }
+            if (!temporary.renameTo(destination)) {
+                if (hadPrevious) backup.renameTo(destination)
+                temporary.delete()
+                error("Impossible de finaliser la sauvegarde du modèle 3D.")
+            }
+            backup.delete()
+        }
+    }
     private fun file(context: Context, id: String): File {
         require(SAFE_ID.matches(id)) { "L'identifiant du projet est invalide." }
         return File(directory(context), "$id.kraft.json")
@@ -253,7 +334,19 @@ object ProjectStore {
     fun load(context: Context, id: String): KraftProject? = runCatching {
         val source = file(context, id)
         if (!source.isFile) return null
-        KraftProject.fromJson(JSONObject(source.readText(Charsets.UTF_8)))
+        val project = KraftProject.fromJson(JSONObject(source.readText(Charsets.UTF_8)))
+        var totalAssetBytes = 0L
+        project.objects.mapNotNull { it.modelAsset }.distinct().forEach { assetName ->
+            val asset = assetFile(context, project.id, assetName)
+            val assetBytes = asset.length()
+            require(asset.isFile && assetBytes > 0L && assetBytes <= MAX_MODEL_ASSET_BYTES.toLong()) {
+                "Le modèle 3D $assetName du projet est absent ou trop volumineux."
+            }
+            totalAssetBytes += assetBytes
+            require(totalAssetBytes <= 256L * 1024 * 1024) { "Les modèles 3D du projet dépassent 256 Mio au total." }
+            project.assets[assetName] = asset.readBytes()
+        }
+        project
     }.getOrNull()
 
     fun list(context: Context): List<ProjectSummary> {
@@ -273,6 +366,9 @@ object ProjectStore {
         require(SAFE_ID.matches(project.id)) { "L'identifiant du projet est invalide." }
         require(project.name.isNotBlank() && project.name.length <= 48) { "Le nom du projet doit contenir de 1 à 48 caractères." }
         require(project.objects.size <= 512) { "La scène dépasse la limite de 512 objets." }
+        require(project.objects.count { !it.scriptSource.isNullOrEmpty() } <= 64) {
+            "La scène dépasse la limite de 64 scripts Lua non vides."
+        }
         val objectIds = mutableSetOf<String>()
         project.objects.forEach { obj ->
             require(SAFE_ID.matches(obj.id) && objectIds.add(obj.id)) { "ID d'objet invalide ou dupliqué : ${obj.id}" }
@@ -280,6 +376,12 @@ object ProjectStore {
             require(obj.position.isFinite() && obj.rotationDegrees.isFinite() && obj.scale.isFinite()) { "Une transformation contient une valeur invalide." }
             require(obj.scale.x in 0.01f..100f && obj.scale.y in 0.01f..100f && obj.scale.z in 0.01f..100f) { "L'échelle doit rester entre 0,01 et 100." }
             require(obj.spinDegreesPerSecond.isFinite() && obj.spinDegreesPerSecond in -1440f..1440f) { "La vitesse Spin doit rester entre -1440 et 1440 degrés/s." }
+            require(obj.metallicFactor.isFinite() && obj.metallicFactor in 0f..1f && obj.roughnessFactor.isFinite() && obj.roughnessFactor in 0f..1f) {
+                "Métallique et rugosité doivent rester entre 0 et 1."
+            }
+            obj.modelAsset?.let { assetName ->
+                require(SAFE_MODEL_ASSET.matches(assetName)) { "La référence du modèle 3D de ${obj.name} est invalide." }
+            }
             obj.rigidBody?.let { body ->
                 require(body.mass.isFinite() && body.mass > 0f && body.mass <= 1_000_000f && body.velocity.isFinite()) { "Le Rigidbody de ${obj.name} est invalide." }
             }
@@ -287,13 +389,34 @@ object ProjectStore {
                 require(collider.size.isFinite() && collider.center.isFinite()) { "Le BoxCollider de ${obj.name} contient une valeur non finie." }
                 require(collider.size.x > 0f && collider.size.x <= 100f && collider.size.y > 0f && collider.size.y <= 100f && collider.size.z > 0f && collider.size.z <= 100f) { "La taille du BoxCollider doit rester entre 0 et 100." }
             }
+            obj.scriptSource?.let { source ->
+                require('\u0000' !in source && source.toByteArray(Charsets.UTF_8).size <= MAX_SCRIPT_SOURCE_BYTES) {
+                    "Le script Lua de ${obj.name} dépasse 64 Kio ou contient un caractère nul."
+                }
+            }
         }
+        val projectJsonBytes = project.toJson().toString(2).toByteArray(Charsets.UTF_8)
+        require(projectJsonBytes.size <= MAX_PROJECT_BYTES) { "Le document projet dépasse la limite de 8 Mio." }
+        val referencedAssets = project.objects.mapNotNull { it.modelAsset }.distinct()
+        var totalAssetBytes = 0L
+        referencedAssets.forEach { assetName ->
+            val bytes = project.assets[assetName]
+                ?: assetFile(context, project.id, assetName).takeIf { it.isFile }?.readBytes()
+                ?: error("Le fichier du modèle 3D $assetName est manquant.")
+            require(bytes.isNotEmpty() && bytes.size <= MAX_MODEL_ASSET_BYTES) {
+                "Le modèle 3D $assetName est vide ou dépasse 128 Mio."
+            }
+            totalAssetBytes += bytes.size
+            require(totalAssetBytes <= 256L * 1024 * 1024) { "Les modèles 3D du projet dépassent 256 Mio au total." }
+            writeAssetAtomically(assetFile(context, project.id, assetName), bytes)
+        }
+
         val folder = directory(context)
         check(folder.mkdirs() || folder.isDirectory) { "Impossible de créer le dossier des projets." }
         val destination = file(context, project.id)
         val temporary = File(folder, "${project.id}.tmp")
         FileOutputStream(temporary).use { stream ->
-            stream.write(project.toJson().toString(2).toByteArray(Charsets.UTF_8))
+            stream.write(projectJsonBytes)
             stream.fd.sync()
         }
         if (!temporary.renameTo(destination)) {

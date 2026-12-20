@@ -2,6 +2,8 @@ package com.kraft.mobile
 
 import android.graphics.Color as AndroidColor
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +34,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,12 +47,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -60,10 +68,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kraft.mobile.editor.BoxCollider
 import com.kraft.mobile.editor.KraftProject
 import com.kraft.mobile.editor.PrimitiveKind
+import com.kraft.mobile.editor.readImportedGlb
 import com.kraft.mobile.editor.RigidBody
 import com.kraft.mobile.editor.ProjectStore
 import com.kraft.mobile.editor.SceneObject
 import com.kraft.mobile.editor.Vec3
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 
@@ -73,6 +86,12 @@ private val StudioPanelRaised = Color(0xFF20283A)
 internal val StudioText = Color(0xFFE1E7F2)
 internal val StudioMuted = Color(0xFFA4AEC2)
 private val StudioAccent = Color(0xFF83A9FF)
+private const val MAX_LUA_SOURCE_BYTES = 64 * 1024
+private val DefaultLuaScript = """
+    function on_update(dt)
+        kraft.rotate(0, 90 * dt, 0)
+    end
+""".trimIndent()
 private val ObjectPalette = listOf(
     0xFFE87030.toInt(),
     0xFF4D9EFF.toInt(),
@@ -82,9 +101,11 @@ private val ObjectPalette = listOf(
 )
 
 @Composable
-fun KraftStudioScreen(
+internal fun KraftStudioScreen(
     viewportController: FilamentSceneController,
     initialProject: KraftProject,
+    orientationMode: StudioOrientationMode,
+    onOrientationModeChange: (StudioOrientationMode) -> Unit,
 ) {
     val context = LocalContext.current
     var project by remember { mutableStateOf(initialProject) }
@@ -94,9 +115,51 @@ fun KraftStudioScreen(
     var isDirty by remember { mutableStateOf(false) }
     var showNewProjectDialog by remember { mutableStateOf(false) }
     var showOpenProjectDialog by remember { mutableStateOf(false) }
+    var showOrientationDialog by remember { mutableStateOf(false) }
     var newProjectName by remember { mutableStateOf("Mon jeu") }
-    var useStarterScene by remember { mutableStateOf(false) }
+    var useStarterScene by remember { mutableStateOf(true) }
     var pendingDelete by remember { mutableStateOf<SceneObject?>(null) }
+    var isImportingModel by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+    val importModelLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !isImportingModel) {
+            coroutineScope.launch {
+                isImportingModel = true
+                try {
+                    require(project.objects.size < 512) { "La scène a atteint la limite de 512 objets." }
+                    val imported = withContext(Dispatchers.IO) { readImportedGlb(context, uri) }
+                    val alreadyStored = project.assets.values.sumOf { it.size.toLong() }
+                    require(alreadyStored + imported.bytes.size <= 256L * 1024 * 1024) {
+                        "Les modèles 3D du projet dépasseraient 256 Mio au total."
+                    }
+                    val assetName = "${UUID.randomUUID()}.glb"
+                    val objectName = imported.displayName.trim().ifBlank { "Modèle 3D" }.take(48)
+                    val importedIndex = project.objects.count { it.modelAsset != null }
+                    val importPosition = if (project.objects.isEmpty()) Vec3() else {
+                        Vec3(1.5f + (importedIndex % 3) * 1.5f, 0f, (importedIndex / 3) * 1.5f)
+                    }
+                    val obj = SceneObject(
+                        name = objectName,
+                        primitive = PrimitiveKind.CUBE,
+                        position = importPosition,
+                        modelAsset = assetName,
+                    )
+                    project.assets[assetName] = imported.bytes
+                    project.objects += obj
+                    selectedId = obj.id
+                    sceneRevision += 1
+                    isDirty = true
+                    Toast.makeText(context, "Modèle « $objectName » importé dans la scène.", Toast.LENGTH_SHORT).show()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Toast.makeText(context, "Import GLB impossible : ${error.message}", Toast.LENGTH_LONG).show()
+                } finally {
+                    isImportingModel = false
+                }
+            }
+        }
+    }
 
     SideEffect {
         viewportController.updateScene(project, sceneRevision, isPreview)
@@ -196,12 +259,18 @@ fun KraftStudioScreen(
             ) {
                 CompactButton("Nouveau", onClick = {
                     newProjectName = "Mon jeu"
-                    useStarterScene = false
+                    useStarterScene = true
                     showNewProjectDialog = true
                 })
                 CompactButton("+ Cube", onClick = { addObject(PrimitiveKind.CUBE) }, accent = true)
                 CompactButton("+ Plan", onClick = { addObject(PrimitiveKind.PLANE) })
                 CompactButton("+ Sphère", onClick = { addObject(PrimitiveKind.SPHERE) })
+                CompactButton(
+                    if (isImportingModel) "Lecture GLB…" else "Importer GLB",
+                    onClick = { importModelLauncher.launch(arrayOf("*/*")) },
+                    enabled = !isImportingModel,
+                )
+                CompactButton("Rotation · ${orientationMode.title}", onClick = { showOrientationDialog = true })
                 CompactButton("Aperçu ▶", onClick = { isPreview = true }, accent = true)
             }
         } else {
@@ -242,7 +311,7 @@ fun KraftStudioScreen(
                 )
             }
             Text(
-                if (isPreview) "APERÇU PLAY · Spin + runtime C++" else "VUE 3D · glisser pour orbiter · pincer pour zoomer",
+                if (isPreview) "APERÇU PLAY · Lua + physique C++" else "VUE 3D · glisser pour orbiter · pincer pour zoomer",
                 modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
                     .clip(RoundedCornerShape(10.dp)).background(StudioPanel.copy(alpha = 0.9f))
                     .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -257,13 +326,15 @@ fun KraftStudioScreen(
                 selectedId = selectedId,
                 sceneRevision = sceneRevision,
                 onSelect = { selectedId = it },
-                onApply = { objectId, name, position, rotation, scale, spin ->
+                onApply = { objectId, name, position, rotation, scale, spin, metallic, roughness ->
                     val obj = project.objects.firstOrNull { it.id == objectId } ?: return@EditorPanel
                     obj.name = name.trim().ifBlank { obj.name }.take(48)
                     obj.position = position
                     obj.rotationDegrees = rotation
                     obj.scale = Vec3(scale.x.coerceIn(0.01f, 100f), scale.y.coerceIn(0.01f, 100f), scale.z.coerceIn(0.01f, 100f))
                     obj.spinDegreesPerSecond = spin.coerceIn(-1440f, 1440f)
+                    obj.metallicFactor = metallic.coerceIn(0f, 1f)
+                    obj.roughnessFactor = roughness.coerceIn(0f, 1f)
                     sceneRevision += 1
                     isDirty = true
                 },
@@ -276,6 +347,21 @@ fun KraftStudioScreen(
                     val obj = project.objects.firstOrNull { it.id == objectId } ?: return@EditorPanel
                     obj.rigidBody = rigidBody
                     obj.boxCollider = boxCollider
+                    sceneRevision += 1
+                    isDirty = true
+                },
+                onScript = { objectId, source ->
+                    val obj = project.objects.firstOrNull { it.id == objectId } ?: return@EditorPanel
+                    if (source != null && ('\u0000' in source || source.toByteArray(Charsets.UTF_8).size > MAX_LUA_SOURCE_BYTES)) {
+                        Toast.makeText(context, "Un script Lua est limité à 64 Kio sans caractère nul.", Toast.LENGTH_SHORT).show()
+                        return@EditorPanel
+                    }
+                    if (!source.isNullOrEmpty() && obj.scriptSource.isNullOrEmpty() &&
+                        project.objects.count { !it.scriptSource.isNullOrEmpty() } >= 64) {
+                        Toast.makeText(context, "La scène est limitée à 64 scripts Lua non vides.", Toast.LENGTH_SHORT).show()
+                        return@EditorPanel
+                    }
+                    obj.scriptSource = source
                     sceneRevision += 1
                     isDirty = true
                 },
@@ -377,6 +463,47 @@ fun KraftStudioScreen(
         )
     }
 
+    if (showOrientationDialog) {
+        AlertDialog(
+            onDismissRequest = { showOrientationDialog = false },
+            title = { Text("Orientation de l’éditeur") },
+            text = {
+                Column {
+                    StudioOrientationMode.entries.forEach { mode ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                onOrientationModeChange(mode)
+                                showOrientationDialog = false
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = orientationMode == mode,
+                                onClick = {
+                                    onOrientationModeChange(mode)
+                                    showOrientationDialog = false
+                                },
+                            )
+                            Column {
+                                Text(mode.title, color = StudioText)
+                                Text(
+                                    when (mode) {
+                                        StudioOrientationMode.AUTOMATIC -> "Suit le capteur du téléphone."
+                                        StudioOrientationMode.PORTRAIT -> "Verrouille l’écran en portrait."
+                                        StudioOrientationMode.LANDSCAPE -> "Verrouille l’écran en paysage."
+                                    },
+                                    color = StudioMuted,
+                                    fontSize = 10.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showOrientationDialog = false }) { Text("Fermer") } },
+        )
+    }
+
     pendingDelete?.let { obj ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
@@ -412,9 +539,10 @@ private fun StudioTopBar(projectName: String, dirty: Boolean, onOpen: () -> Unit
 }
 
 @Composable
-internal fun CompactButton(text: String, onClick: () -> Unit, accent: Boolean = false) {
+internal fun CompactButton(text: String, onClick: () -> Unit, accent: Boolean = false, enabled: Boolean = true) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.height(36.dp),
         shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(
@@ -432,15 +560,19 @@ private fun EditorPanel(
     selectedId: String?,
     sceneRevision: Int,
     onSelect: (String) -> Unit,
-    onApply: (String, String, Vec3, Vec3, Vec3, Float) -> Unit,
+    onApply: (String, String, Vec3, Vec3, Vec3, Float, Float, Float) -> Unit,
     onColor: (String, Int) -> Unit,
     onPhysics: (String, RigidBody?, BoxCollider?) -> Unit,
+    onScript: (String, String?) -> Unit,
     onDuplicate: (String) -> Unit,
     onDelete: (String) -> Unit,
 ) {
+    val compactHeight = LocalConfiguration.current.screenHeightDp < 500
     Column(
-        Modifier.fillMaxWidth().heightIn(min = 230.dp, max = 380.dp)
-            .background(StudioPanel).verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
+        Modifier.fillMaxWidth().heightIn(
+            min = if (compactHeight) 140.dp else 230.dp,
+            max = if (compactHeight) 250.dp else 380.dp,
+        ).background(StudioPanel).verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
@@ -451,7 +583,7 @@ private fun EditorPanel(
             Text("${project.objects.size} objets", color = StudioMuted, fontSize = 10.sp)
         }
         if (project.objects.isEmpty()) {
-            Text("Ajoute un Cube, un Plan ou une Sphère depuis la barre ci-dessus.", color = StudioMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+            Text("Ajoute une primitive ou importe un modèle GLB autonome depuis la barre d’outils.", color = StudioMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
         } else {
             LazyRow(
                 modifier = Modifier.fillMaxWidth().height(62.dp),
@@ -469,10 +601,11 @@ private fun EditorPanel(
                         Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.Center) {
                             Text(obj.name, color = StudioText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                             Text(
-                                obj.primitive.label +
+                                (if (obj.modelAsset != null) "Modèle GLB" else obj.primitive.label) +
                                     (if (obj.spinDegreesPerSecond != 0f) " · Spin" else "") +
                                     (if (obj.rigidBody != null) " · Body" else "") +
-                                    (if (obj.boxCollider != null) " · Box" else ""),
+                                    (if (obj.boxCollider != null) " · Box" else "") +
+                                    (if (obj.scriptSource != null) " · Lua" else ""),
                                 color = StudioMuted,
                                 fontSize = 9.sp,
                             )
@@ -490,6 +623,7 @@ private fun EditorPanel(
                 onApply = onApply,
                 onColor = onColor,
                 onPhysics = onPhysics,
+                onScript = onScript,
                 onDuplicate = onDuplicate,
                 onDelete = onDelete,
             )
@@ -501,9 +635,10 @@ private fun EditorPanel(
 private fun ObjectInspector(
     obj: SceneObject,
     sceneRevision: Int,
-    onApply: (String, String, Vec3, Vec3, Vec3, Float) -> Unit,
+    onApply: (String, String, Vec3, Vec3, Vec3, Float, Float, Float) -> Unit,
     onColor: (String, Int) -> Unit,
     onPhysics: (String, RigidBody?, BoxCollider?) -> Unit,
+    onScript: (String, String?) -> Unit,
     onDuplicate: (String) -> Unit,
     onDelete: (String) -> Unit,
 ) {
@@ -518,6 +653,11 @@ private fun ObjectInspector(
     var sy by remember(obj.id, sceneRevision) { mutableStateOf(obj.scale.y.asText()) }
     var sz by remember(obj.id, sceneRevision) { mutableStateOf(obj.scale.z.asText()) }
     var spin by remember(obj.id, sceneRevision) { mutableStateOf(obj.spinDegreesPerSecond.asText()) }
+    var metallic by remember(obj.id, sceneRevision) { mutableStateOf(obj.metallicFactor) }
+    var roughness by remember(obj.id, sceneRevision) { mutableStateOf(obj.roughnessFactor) }
+    var scriptSource by remember(obj.id, obj.scriptSource) { mutableStateOf(obj.scriptSource ?: "") }
+    val scriptSourceBytes = scriptSource.toByteArray(Charsets.UTF_8).size
+    val scriptSourceValid = '\u0000' !in scriptSource && scriptSourceBytes <= MAX_LUA_SOURCE_BYTES
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text("INSPECTEUR · ${obj.name}", color = StudioText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -543,16 +683,69 @@ private fun ObjectInspector(
             )
             Text("0 = aucun", color = StudioMuted, fontSize = 10.sp)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            ObjectPalette.forEach { colorValue ->
-                val chosen = obj.color == colorValue
-                Box(
-                    Modifier.size(31.dp).clip(CircleShape).background(Color(colorValue))
-                        .border(if (chosen) 2.dp else 1.dp, if (chosen) StudioText else StudioMuted, CircleShape)
-                        .clickable { onColor(obj.id, colorValue) },
-                )
+        if (obj.modelAsset == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                ObjectPalette.forEach { colorValue ->
+                    val chosen = obj.color == colorValue
+                    Box(
+                        Modifier.size(31.dp).clip(CircleShape).background(Color(colorValue))
+                            .border(if (chosen) 2.dp else 1.dp, if (chosen) StudioText else StudioMuted, CircleShape)
+                            .clickable { onColor(obj.id, colorValue) },
+                    )
+                }
+                Text("Couleur du rendu", color = StudioMuted, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterVertically).padding(start = 3.dp))
             }
-            Text("Couleur du rendu", color = StudioMuted, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterVertically).padding(start = 3.dp))
+        } else {
+            Text("Modèle GLB autonome · matériaux et animations glTF conservés.", color = StudioMuted, fontSize = 10.sp)
+        }
+        if (obj.modelAsset == null) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("SURFACE PBR · modifie les paramètres du matériau", color = StudioMuted, fontSize = 10.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Métallique ${metallic.asText()}", color = StudioMuted, fontSize = 10.sp, modifier = Modifier.width(112.dp))
+                    Slider(value = metallic, onValueChange = { metallic = it }, valueRange = 0f..1f)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Rugosité ${roughness.asText()}", color = StudioMuted, fontSize = 10.sp, modifier = Modifier.width(112.dp))
+                    Slider(value = roughness, onValueChange = { roughness = it }, valueRange = 0f..1f)
+                }
+            }
+        }
+        if (obj.scriptSource == null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("SCRIPT LUA · comportement par objet", color = StudioMuted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                CompactButton("Ajouter Lua", onClick = { onScript(obj.id, DefaultLuaScript) }, accent = true)
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("ÉDITEUR LUA · on_start() et on_update(dt)", color = StudioMuted, fontSize = 10.sp)
+                OutlinedTextField(
+                    value = scriptSource,
+                    onValueChange = { incoming ->
+                        if (incoming.length <= MAX_LUA_SOURCE_BYTES) scriptSource = incoming
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 130.dp, max = 240.dp),
+                    label = { Text("Code Lua") },
+                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = StudioText),
+                    minLines = 6,
+                    maxLines = 12,
+                )
+                Text(
+                    if (scriptSourceValid) "$scriptSourceBytes / $MAX_LUA_SOURCE_BYTES octets · limite 50 000 instructions par appel"
+                    else "Le script doit rester sous 64 Kio et ne pas contenir de caractère nul.",
+                    color = if (scriptSourceValid) StudioMuted else Color(0xFFFF7777),
+                    fontSize = 9.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompactButton(
+                        "Enregistrer Lua",
+                        onClick = { onScript(obj.id, scriptSource) },
+                        enabled = scriptSourceValid,
+                        accent = true,
+                    )
+                    CompactButton("Retirer Lua", onClick = { onScript(obj.id, null) })
+                }
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CompactButton(
@@ -565,6 +758,8 @@ private fun ObjectInspector(
                         Vec3(rx.toFloatOrNull() ?: obj.rotationDegrees.x, ry.toFloatOrNull() ?: obj.rotationDegrees.y, rz.toFloatOrNull() ?: obj.rotationDegrees.z),
                         Vec3(sx.toFloatOrNull() ?: obj.scale.x, sy.toFloatOrNull() ?: obj.scale.y, sz.toFloatOrNull() ?: obj.scale.z),
                         spin.toFloatOrNull() ?: obj.spinDegreesPerSecond,
+                        metallic,
+                        roughness,
                     )
                 },
                 accent = true,
@@ -573,7 +768,11 @@ private fun ObjectInspector(
             CompactButton("Supprimer", onClick = { onDelete(obj.id) })
         }
         Text(
-            "Spin et Rigidbody/BoxCollider sont prévus dans le mode Play. Le pont JNI vers la physique C++ doit encore être compilé et vérifié sur appareil.",
+            if (obj.modelAsset != null) {
+                "Le modèle importé conserve ses matériaux et ses nœuds glTF; son premier clip d’animation joue dans l’aperçu."
+            } else {
+                "Spin et Rigidbody/BoxCollider agissent en mode Play; collisions et gravité passent par le runtime natif C++."
+            },
             color = StudioMuted,
             fontSize = 10.sp,
         )

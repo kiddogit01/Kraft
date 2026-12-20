@@ -38,6 +38,10 @@ $TP/SwiftShader"
 https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.11.3
 0d8ef5af7f9794e3263480193c491549b2ba6cc74bb018906202ada498a79406
 $TP/json"
+  "lua
+https://codeload.github.com/lua/lua/tar.gz/refs/tags/v5.4.9
+76def9b3b100e029bfbe37c985d869d0ed993a0cf1a157df282d6dcd9d6a4e15
+$TP/lua"
   "stb
 https://codeload.github.com/nothings/stb/tar.gz/21866938dc8288aec83f31bb02e655a0d3847cd7
 53acae7521c3456309e5ca44a738819040e2c458b1a8e808d2950abbea5e146c
@@ -47,7 +51,7 @@ $TP/stb"
 if [[ "${1:-}" == "--scene-only" ]]; then
   scene_deps=()
   for entry in "${DEPS[@]}"; do
-    if [[ "${entry%%$'\n'*}" == "nlohmann-json" ]]; then
+    if [[ "${entry%%$'\n'*}" == "nlohmann-json" || "${entry%%$'\n'*}" == "lua" ]]; then
       scene_deps+=("$entry")
     fi
   done

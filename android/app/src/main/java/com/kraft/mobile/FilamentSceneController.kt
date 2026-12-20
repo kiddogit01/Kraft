@@ -5,8 +5,13 @@ import android.graphics.Color
 import android.view.Choreographer
 import android.view.SurfaceView
 import android.view.View
+import com.google.android.filament.EntityManager
 import com.google.android.filament.Skybox
 import com.google.android.filament.View as FilamentView
+import com.google.android.filament.gltfio.AssetLoader
+import com.google.android.filament.gltfio.FilamentAsset
+import com.google.android.filament.gltfio.ResourceLoader
+import com.google.android.filament.gltfio.UbershaderProvider
 import com.google.android.filament.utils.ModelViewer
 import com.kraft.mobile.editor.GlbSceneBuilder
 import com.kraft.mobile.editor.KraftProject
@@ -24,9 +29,22 @@ import kotlin.math.sin
 
 /** Owns the Filament viewport, project-to-GLB bridge, native physics session and preview loop. */
 class FilamentSceneController {
+    private data class ImportedModel(
+        val asset: FilamentAsset,
+        val rootEntity: Int,
+        val normalizationMatrix: FloatArray,
+        var animationTime: Float = 0f,
+    )
+
+    private data class RuntimeTransform(val position: Vec3, val rotation: Vec3, val scale: Vec3)
+
     private var surface: SurfaceView? = null
     private var viewer: ModelViewer? = null
     private var currentBuffer: ByteBuffer? = null
+    private var importedMaterialProvider: UbershaderProvider? = null
+    private var importedAssetLoader: AssetLoader? = null
+    private var importedResourceLoader: ResourceLoader? = null
+    private val importedModels = mutableMapOf<String, ImportedModel>()
     private var project: KraftProject? = null
     private var projectRevision = -1
     private var renderedRevision = -1
@@ -37,7 +55,8 @@ class FilamentSceneController {
     private val spinOffsets = mutableMapOf<String, Float>()
     private var nativeRuntimeHandle = 0L
     private var renderError by mutableStateOf<String?>(null)
-    val errorMessage: String? get() = renderError
+    private var runtimeError by mutableStateOf<String?>(null)
+    val errorMessage: String? get() = renderError ?: runtimeError
 
     private val choreographer = Choreographer.getInstance()
     private val frameCallback = object : Choreographer.FrameCallback {
@@ -70,6 +89,8 @@ class FilamentSceneController {
             override fun onViewDetachedFromWindow(v: View) {
                 choreographer.removeFrameCallback(frameCallback)
                 frameScheduled = false
+                // Release separately loaded GLBs before ModelViewer destroys the shared engine.
+                destroyImportedResources()
                 // ModelViewer registers its own detach handler and destroys its Filament engine.
                 viewer = null
                 currentBuffer = null
@@ -124,6 +145,7 @@ class FilamentSceneController {
 
     fun dispose() {
         pause()
+        destroyImportedResources()
         // The SurfaceView detach callback owns ModelViewer's native-resource teardown.
         surface = null
         viewer = null
@@ -133,11 +155,13 @@ class FilamentSceneController {
 
     private fun startNativeRuntime() {
         stopNativeRuntime()
+        runtimeError = null
         val currentProject = project ?: return
         try {
             val json = currentProject.toJson().toString().toByteArray(Charsets.UTF_8)
             nativeRuntimeHandle = NativeSceneRuntime.create(json)
             check(nativeRuntimeHandle != 0L) { "Le runtime natif n'a retourné aucune session." }
+            consumeScriptDiagnostics()
         } catch (error: Throwable) {
             nativeRuntimeHandle = 0L
             renderError = "Le runtime C++ n'a pas pu démarrer : ${error.message ?: error.javaClass.simpleName}"
@@ -148,6 +172,38 @@ class FilamentSceneController {
         val handle = nativeRuntimeHandle
         nativeRuntimeHandle = 0L
         if (handle != 0L) runCatching { NativeSceneRuntime.destroy(handle) }
+        runtimeError = null
+    }
+
+    private fun consumeScriptDiagnostics() {
+        val handle = nativeRuntimeHandle
+        if (handle == 0L) return
+        val bytes = runCatching { NativeSceneRuntime.consumeScriptErrors(handle) }.getOrNull() ?: return
+        val message = String(bytes, Charsets.UTF_8).trim()
+        if (message.isNotEmpty()) runtimeError = "Erreur(s) de script Lua :\n${message.take(1200)}"
+    }
+
+    private fun clearImportedModels() {
+        val scene = viewer?.scene
+        val loader = importedAssetLoader
+        importedModels.values.forEach { model ->
+            runCatching { scene?.removeEntities(model.asset.entities) }
+            if (loader != null) runCatching { loader.destroyAsset(model.asset) }
+        }
+        importedModels.clear()
+    }
+
+    private fun destroyImportedResources() {
+        clearImportedModels()
+        runCatching { importedResourceLoader?.destroy() }
+        importedResourceLoader = null
+        runCatching { importedAssetLoader?.destroy() }
+        importedAssetLoader = null
+        importedMaterialProvider?.let { provider ->
+            runCatching { provider.destroyMaterials() }
+            runCatching { provider.destroy() }
+        }
+        importedMaterialProvider = null
     }
 
     private fun ensureViewer(context: Context, target: SurfaceView) {
@@ -160,6 +216,10 @@ class FilamentSceneController {
             created.view.antiAliasing = FilamentView.AntiAliasing.FXAA
             created.view.isPostProcessingEnabled = true
             viewer = created
+            val modelMaterialProvider = UbershaderProvider(created.engine)
+            importedMaterialProvider = modelMaterialProvider
+            importedAssetLoader = AssetLoader(created.engine, modelMaterialProvider, EntityManager.get())
+            importedResourceLoader = ResourceLoader(created.engine)
             renderedRevision = -1
             project?.let { rebuildScene() }
             renderError = null
@@ -175,7 +235,8 @@ class FilamentSceneController {
         try {
             spinOffsets.clear()
             lastFrameTimeNanos = 0L
-            if (currentProject.objects.isEmpty()) {
+            clearImportedModels()
+            if (currentProject.objects.none { it.modelAsset == null }) {
                 currentViewer.destroyModel()
                 currentViewer.clearRootTransform()
                 currentBuffer = null
@@ -190,10 +251,50 @@ class FilamentSceneController {
                 currentViewer.loadModelGlb(currentBuffer!!)
                 currentViewer.transformToUnitCube()
             }
+            currentProject.objects.filter { it.modelAsset != null }.forEach { obj ->
+                loadImportedModel(currentViewer, currentProject, obj)
+            }
             renderedRevision = projectRevision
             renderError = null
         } catch (error: Throwable) {
             renderError = "Impossible de charger la scène : ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+
+    private fun loadImportedModel(currentViewer: ModelViewer, currentProject: KraftProject, obj: SceneObject) {
+        val assetName = obj.modelAsset ?: return
+        val bytes = currentProject.assets[assetName]
+            ?: error("Le modèle 3D ${obj.name} n'est pas présent dans le dossier du projet.")
+        val loader = importedAssetLoader ?: error("Le chargeur de modèles Filament n'est pas initialisé.")
+        val resources = importedResourceLoader ?: error("Le gestionnaire de ressources Filament n'est pas initialisé.")
+        val buffer = ByteBuffer.allocateDirect(bytes.size)
+            .order(ByteOrder.nativeOrder())
+            .apply {
+                put(bytes)
+                rewind()
+            }
+        val asset = loader.createAsset(buffer)
+            ?: error("Filament n'a pas pu lire ${obj.name}. Vérifie que le GLB est autonome.")
+        try {
+            require(asset.resourceUris.isEmpty()) {
+                "Le modèle ${obj.name} référence des fichiers externes. Réexporte-le en GLB autonome avec textures intégrées."
+            }
+            resources.loadResources(asset)
+            asset.releaseSourceData()
+            currentViewer.scene.addEntities(asset.entities)
+            val rootEntity = asset.root
+            val transformInstance = currentViewer.engine.transformManager.getInstance(rootEntity)
+            check(transformInstance != 0) { "Le nœud racine de ${obj.name} n'a pas de transformation." }
+            val normalization = normalizeAssetMatrix(asset)
+            currentViewer.engine.transformManager.setTransform(
+                transformInstance,
+                multiplyMatrices(matrix(obj, 0f, null), normalization),
+            )
+            importedModels[obj.id] = ImportedModel(asset, rootEntity, normalization)
+        } catch (error: Throwable) {
+            runCatching { currentViewer.scene.removeEntities(asset.entities) }
+            runCatching { loader.destroyAsset(asset) }
+            throw error
         }
     }
 
@@ -209,13 +310,24 @@ class FilamentSceneController {
             .toFloat().coerceAtMost(0.05f)
         if (deltaSeconds <= 0f) return
         val currentProject = project ?: return
-        val runtimePositions = if (nativeRuntimeHandle != 0L) {
+        importedModels.values.forEach { model ->
+            val animator = model.asset.instance.animator
+            if (animator.animationCount > 0) {
+                val duration = animator.getAnimationDuration(0)
+                model.animationTime += deltaSeconds
+                val animationTime = if (duration > 0f) model.animationTime % duration else model.animationTime
+                animator.applyAnimation(0, animationTime)
+                animator.updateBoneMatrices()
+            }
+        }
+        val runtimeTransforms = if (nativeRuntimeHandle != 0L) {
             runCatching { NativeSceneRuntime.step(nativeRuntimeHandle, deltaSeconds) }
                 .onFailure { error ->
                     renderError = "Échec du runtime C++ : ${error.message ?: error.javaClass.simpleName}"
                     stopNativeRuntime()
                 }
                 .getOrNull()
+                ?.also { consumeScriptDiagnostics() }
         } else null
 
         currentProject.objects.forEachIndexed { index, obj ->
@@ -224,32 +336,76 @@ class FilamentSceneController {
                 spinOffset = (spinOffset + obj.spinDegreesPerSecond * deltaSeconds) % 360f
                 spinOffsets[obj.id] = spinOffset
             }
-            val positionOffset = runtimePositions?.takeIf { it.size >= (index + 1) * 3 }?.let {
-                Vec3(it[index * 3], it[index * 3 + 1], it[index * 3 + 2])
+            val runtimeTransform = runtimeTransforms?.takeIf {
+                it.size >= (index + 1) * 9
+            }?.let {
+                val offset = index * 9
+                RuntimeTransform(
+                    position = Vec3(it[offset], it[offset + 1], it[offset + 2]),
+                    rotation = Vec3(it[offset + 3], it[offset + 4], it[offset + 5]),
+                    scale = Vec3(it[offset + 6], it[offset + 7], it[offset + 8]),
+                )
             }
-            if (obj.spinDegreesPerSecond != 0f || (obj.rigidBody != null && positionOffset != null)) {
-                applyTransform(obj, spinOffset, positionOffset)
+            if (obj.spinDegreesPerSecond != 0f || runtimeTransform != null) {
+                applyTransform(
+                    obj,
+                    spinOffset,
+                    runtimeTransform?.position,
+                    runtimeTransform?.rotation,
+                    runtimeTransform?.scale,
+                )
             }
         }
     }
 
-    private fun applyTransform(obj: SceneObject, extraYawDegrees: Float, positionOverride: Vec3? = null) {
+    private fun applyTransform(
+        obj: SceneObject,
+        extraYawDegrees: Float,
+        positionOverride: Vec3? = null,
+        rotationOverride: Vec3? = null,
+        scaleOverride: Vec3? = null,
+    ) {
         val currentViewer = viewer ?: return
+        val manager = currentViewer.engine.transformManager
+        val imported = importedModels[obj.id]
+        if (imported != null) {
+            val instance = manager.getInstance(imported.rootEntity)
+            if (instance != 0) {
+                manager.setTransform(
+                    instance,
+                    multiplyMatrices(
+                        matrix(obj, extraYawDegrees, positionOverride, rotationOverride, scaleOverride),
+                        imported.normalizationMatrix,
+                    ),
+                )
+            }
+            return
+        }
         val asset = currentViewer.asset ?: return
         val entity = asset.getFirstEntityByName(GlbSceneBuilder.entityName(obj))
         if (entity == 0) return
-        val manager = currentViewer.engine.transformManager
         val instance = manager.getInstance(entity)
         if (instance == 0) return
-        manager.setTransform(instance, matrix(obj, extraYawDegrees, positionOverride))
+        manager.setTransform(
+            instance,
+            matrix(obj, extraYawDegrees, positionOverride, rotationOverride, scaleOverride),
+        )
     }
 
     /** Column-major TRS matrix, matching Filament's TransformManager API. */
-    private fun matrix(obj: SceneObject, extraYawDegrees: Float, positionOverride: Vec3?): FloatArray {
+    private fun matrix(
+        obj: SceneObject,
+        extraYawDegrees: Float,
+        positionOverride: Vec3?,
+        rotationOverride: Vec3? = null,
+        scaleOverride: Vec3? = null,
+    ): FloatArray {
         val position = positionOverride ?: obj.position
-        val halfX = Math.toRadians(obj.rotationDegrees.x.toDouble()).toFloat() * 0.5f
-        val halfY = Math.toRadians((obj.rotationDegrees.y + extraYawDegrees).toDouble()).toFloat() * 0.5f
-        val halfZ = Math.toRadians(obj.rotationDegrees.z.toDouble()).toFloat() * 0.5f
+        val rotation = rotationOverride ?: obj.rotationDegrees
+        val scale = scaleOverride ?: obj.scale
+        val halfX = Math.toRadians(rotation.x.toDouble()).toFloat() * 0.5f
+        val halfY = Math.toRadians((rotation.y + extraYawDegrees).toDouble()).toFloat() * 0.5f
+        val halfZ = Math.toRadians(rotation.z.toDouble()).toFloat() * 0.5f
         val sx = sin(halfX); val cx = cos(halfX)
         val sy = sin(halfY); val cy = cos(halfY)
         val sz = sin(halfZ); val cz = cos(halfZ)
@@ -261,9 +417,9 @@ class FilamentSceneController {
         val xx = qx * qx; val yy = qy * qy; val zz = qz * qz
         val xy = qx * qy; val xz = qx * qz; val yz = qy * qz
         val xw = qx * qw; val yw = qy * qw; val zw = qz * qw
-        val scaleX = max(0.01f, obj.scale.x)
-        val scaleY = max(0.01f, obj.scale.y)
-        val scaleZ = max(0.01f, obj.scale.z)
+        val scaleX = max(0.01f, scale.x)
+        val scaleY = max(0.01f, scale.y)
+        val scaleZ = max(0.01f, scale.z)
 
         return floatArrayOf(
             (1f - 2f * (yy + zz)) * scaleX,
@@ -283,6 +439,33 @@ class FilamentSceneController {
             position.z,
             1f,
         )
+    }
+
+    private fun normalizeAssetMatrix(asset: FilamentAsset): FloatArray {
+        val bounds = asset.boundingBox
+        val center = bounds.center
+        val halfExtent = bounds.halfExtent
+        val largestDimension = max(max(halfExtent[0], halfExtent[1]), halfExtent[2]) * 2f
+        val scale = if (largestDimension.isFinite() && largestDimension > 1e-5f) 1f / largestDimension else 1f
+        return floatArrayOf(
+            scale, 0f, 0f, 0f,
+            0f, scale, 0f, 0f,
+            0f, 0f, scale, 0f,
+            -center[0] * scale, -center[1] * scale, -center[2] * scale, 1f,
+        )
+    }
+
+    /** Multiplies column-major 4x4 matrices, applying the right-hand matrix first. */
+    private fun multiplyMatrices(left: FloatArray, right: FloatArray): FloatArray {
+        val result = FloatArray(16)
+        for (column in 0..3) {
+            for (row in 0..3) {
+                var value = 0f
+                for (axis in 0..3) value += left[axis * 4 + row] * right[column * 4 + axis]
+                result[column * 4 + row] = value
+            }
+        }
+        return result
     }
 
     private fun scheduleFrame() {
