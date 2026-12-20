@@ -16,12 +16,15 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build installable Android APK (arm64-v8a)
+    name: Build Kraft Studio Android editor (arm64-v8a)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Récupérer la dépendance JSON du runtime natif
+        run: ./scripts/setup_deps.sh --scene-only
 
       - name: Set up Java 17
         uses: actions/setup-java@v5
@@ -32,9 +35,8 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          # Révision stable; l'API 35 est installée dans l'image Android courante.
           cmdline-tools-version: '12266719'
-          packages: 'platforms;android-35 build-tools;35.0.0'
+          packages: 'platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Probe Android dependency repositories
         shell: bash
@@ -49,7 +51,7 @@ jobs:
             fi
           done
 
-      - name: Set up Gradle 8.8 (Filament Android 1.75.1)
+      - name: Set up Gradle 8.8 (Filament Android + Compose editor)
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.8'
@@ -63,7 +65,7 @@ jobs:
             if [[ -z "$details" ]]; then
               details="$(tail -n 35 android-build.log | paste -sd ' ' -)"
             fi
-            echo "::error title=Build APK Android::$details"
+            echo "::error title=Build Kraft Studio Android::$details"
             exit 1
           fi
 
@@ -73,18 +75,19 @@ jobs:
           test -s "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.kraft.mobile'"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "native-code: 'arm64-v8a'"
+          unzip -l "$APK" | grep -F 'lib/arm64-v8a/libkraft_runtime.so'
           sha256sum "$APK"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Kraft-Android-arm64-v0.1.1-debug
+          name: Kraft-Android-arm64-v0.2.0-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
 
   attach-to-release:
-    name: Attach APK to GitHub Release
+    name: Attach editor APK to GitHub Release
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != ''
     needs: build-apk
     runs-on: ubuntu-24.04
@@ -94,14 +97,14 @@ jobs:
       - name: Download APK artifact
         uses: actions/download-artifact@v4
         with:
-          name: Kraft-Android-arm64-v0.1.1-debug
+          name: Kraft-Android-arm64-v0.2.0-debug
           path: dist
 
       - name: Attach APK to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mv dist/app-debug.apk dist/Kraft-v0.1.1-arm64-debug.apk
+          mv dist/app-debug.apk dist/Kraft-Studio-v0.2.0-arm64-debug.apk
           gh release upload "${{ github.event.inputs.release_tag }}" \
-            dist/Kraft-v0.1.1-arm64-debug.apk \
+            dist/Kraft-Studio-v0.2.0-arm64-debug.apk \
             --repo "$GITHUB_REPOSITORY" --clobber
