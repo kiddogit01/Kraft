@@ -36,7 +36,7 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: '12266719'
-          packages: 'platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1'
+          packages: 'platforms;android-37 platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Probe Android dependency repositories
         shell: bash
@@ -59,9 +59,9 @@ jobs:
         run: |
           set -o pipefail
           if ! ./gradlew --no-daemon --stacktrace -p android :app:testDebugUnitTest 2>&1 | tee android-test.log; then
-            details="$(grep -E '(FAILURE:|What went wrong:|Execution failed for task|tests? failed|error:|e: )' android-test.log | tail -n 40 | paste -sd ' ' -)"
+            details="$(grep -E '(FAILURE:|What went wrong:|Caused by:|Execution failed for task|requires|compileSdk|minAgp|SDK version|tests? failed|error:|e: )' android-test.log | tail -n 50 | paste -sd ' ' -)"
             if [[ -z "$details" ]]; then
-              details="$(tail -n 35 android-test.log | paste -sd ' ' -)"
+              details="$(tail -n 40 android-test.log | paste -sd ' ' -)"
             fi
             echo "::error title=Tests JVM Kraft Studio::$details"
             exit 1
@@ -74,9 +74,9 @@ jobs:
         run: |
           set -o pipefail
           if ! ./gradlew --no-daemon --stacktrace -p android :app:assembleDebug 2>&1 | tee android-build.log; then
-            details="$(grep -E '(FAILURE:|What went wrong:|Execution failed for task|requires|AAR metadata|compileSdk|Minimum supported|Could not resolve|Could not find|No matching variant|e: | error:)' android-build.log | tail -n 40 | paste -sd ' ' -)"
+            details="$(grep -E '(FAILURE:|What went wrong:|Caused by:|Execution failed for task|requires|AAR metadata|compileSdk|Minimum supported|Could not resolve|Could not find|No matching variant|e: | error:)' android-build.log | tail -n 50 | paste -sd ' ' -)"
             if [[ -z "$details" ]]; then
-              details="$(tail -n 35 android-build.log | paste -sd ' ' -)"
+              details="$(tail -n 40 android-build.log | paste -sd ' ' -)"
             fi
             echo "::error title=Build Kraft Studio Android::$details"
             exit 1

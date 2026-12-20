@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace 'com.kraft.mobile'
-    compileSdk 35
+    compileSdk 37
     ndkVersion '27.2.12479018'
 
     defaultConfig {
