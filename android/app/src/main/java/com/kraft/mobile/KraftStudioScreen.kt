@@ -101,7 +101,7 @@ private val ObjectPalette = listOf(
 )
 
 @Composable
-fun KraftStudioScreen(
+internal fun KraftStudioScreen(
     viewportController: FilamentSceneController,
     initialProject: KraftProject,
     orientationMode: StudioOrientationMode,
