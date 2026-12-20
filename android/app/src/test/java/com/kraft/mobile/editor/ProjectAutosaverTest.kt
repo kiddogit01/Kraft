@@ -147,10 +147,16 @@ class ProjectAutosaverTest {
             "écriture forcée dans la borne max-delay (détectée à t=$savedAt ms)",
             (savedAt ?: Long.MAX_VALUE) <= 7_000L,
         )
-        // L'indicateur peut déjà être repassé en PENDING (l'édition continue
-        // a repris) : la garantie testée ici est l'écriture elle-même.
+        // Laisse terminer toute écriture encore en vol (état SAVING transitoire)
+        // avant de lire l'indicateur final.
+        awaitMainThread(3_000) {
+            val phase = saver.status.phase
+            phase == AutosavePhase.IDLE || phase == AutosavePhase.PENDING
+        }
+        val finalPhase = saver.status.phase
         assertTrue(
-            saver.status.phase == AutosavePhase.IDLE || saver.status.phase == AutosavePhase.PENDING,
+            "phase finale inattendue : $finalPhase",
+            finalPhase == AutosavePhase.IDLE || finalPhase == AutosavePhase.PENDING,
         )
     }
 
