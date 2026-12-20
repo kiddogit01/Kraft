@@ -31,6 +31,8 @@ Cette version **n'est pas Unity/Godot et ne permet pas encore de livrer un jeu c
 Prérequis : JDK 17, Android SDK Platform 35, NDK 27.2.12479018, CMake 3.22.1, AGP 8.6.1 et Gradle 8.8.
 
 ```bash
+# depuis la racine du dépôt
+./scripts/setup_deps.sh --scene-only
 cd android
 gradle --no-daemon :app:assembleDebug
 ```

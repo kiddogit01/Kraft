@@ -39,6 +39,7 @@ Machine avec écran : `./scripts/build_filament.sh --desktop` puis lancez `hello
 La version de travail `0.2.0` cible arm64 / Android 7.0+ et combine une interface Compose, un éditeur de scène tactile et Filament Android 1.75.1 (le renderer desktop reste en 1.82.0). Toolchain : JDK 17, Android SDK 35, NDK 27.2.12479018, CMake 3.22.1, AGP 8.6.1 et Gradle 8.8 :
 
 ```bash
+./scripts/setup_deps.sh --scene-only
 cd android && gradle --no-daemon :app:assembleDebug
 ```
 
